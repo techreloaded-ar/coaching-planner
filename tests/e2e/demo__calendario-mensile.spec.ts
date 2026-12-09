@@ -152,15 +152,11 @@ test.describe("US-011 Demo", () => {
     await page.waitForURL("**/attivita"); // senza query string
     await expect(meseLabel).toHaveText(meseTesto!);
 
-    // ── 12. Verifica la legenda ────────────────────────────────────
+    // ── 12. Il calendario non ha più una legenda ───────────────────
 
-    const legenda = page.getByRole("group", { name: "Legenda del calendario" });
     await expect(
-      legenda.getByText("Giorno con attività registrate")
-    ).toBeVisible();
-    await expect(legenda.getByText("Oggi", { exact: true })).toBeVisible();
-    await expect(legenda.getByText("Sabato e domenica")).toBeVisible();
-    await expect(legenda.getByText("Nessuna attività")).toBeVisible();
+      page.getByRole("group", { name: "Legenda del calendario" })
+    ).toHaveCount(0);
 
     // ── 13. Pausa finale solo per ritmo video demo, non per sincronizzazione funzionale.
 

@@ -303,6 +303,49 @@ function normalizzaGiorniDestinazione(
   return { errore: null, giorni: giorniDistinti.sort() };
 }
 
+/**
+ * Ore scelte per ciascun giorno di destinazione dell'incolla.
+ *
+ * Il client le manda come numeri per giorno `YYYY-MM-DD`; è soltanto una
+ * richiesta, riverificata qui con le regole di ogni riga. Un giorno senza
+ * valore riceve le ore della riga di origine; i valori per giorni che non sono
+ * destinazioni vengono ignorati.
+ */
+function normalizzaOrePerGiorno(
+  orePerGiorno: unknown,
+  giorniDestinazione: string[]
+): { errore: ActionResult | null; ore: Map<string, number> } {
+  const ore = new Map<string, number>();
+  if (orePerGiorno === undefined || orePerGiorno === null) {
+    return { errore: null, ore };
+  }
+  if (typeof orePerGiorno !== "object" || Array.isArray(orePerGiorno)) {
+    return { errore: { success: false, error: "Ore non valide" }, ore };
+  }
+
+  const richieste = orePerGiorno as Record<string, unknown>;
+  for (const giorno of giorniDestinazione) {
+    if (!Object.hasOwn(richieste, giorno)) continue;
+    const valore = richieste[giorno];
+    const esito =
+      typeof valore === "number" && Number.isFinite(valore)
+        ? validaOre(String(valore))
+        : { valido: false, errore: "Valore non valido: inserisci un numero" };
+    if (!esito.valido || esito.valore === undefined) {
+      const [anno, mese, numero] = giorno.split("-");
+      return {
+        errore: {
+          success: false,
+          error: `Ore del ${numero}/${mese}/${anno} non valide. ${esito.errore ?? ""}`.trim(),
+        },
+        ore,
+      };
+    }
+    ore.set(giorno, esito.valore);
+  }
+  return { errore: null, ore };
+}
+
 // ── Server Actions ──────────────────────────────────────────────
 //
 // Invalidazione dopo una scrittura riuscita: oltre al giorno e al riepilogo,
@@ -689,13 +732,19 @@ export async function rimuoviRimborsoTrasferta(
  * La scrittura è unica e atomica: o tutti i giorni ammessi ricevono la copia,
  * o non viene creata alcuna riga.
  *
+ * Le ore sono l'unico campo che può cambiare da un giorno all'altro: un giorno
+ * presente in `orePerGiorno` riceve quelle ore, gli altri le ore della riga di
+ * origine. Tutto il resto, rimborso trasferta compreso, è copiato per intero.
+ *
  * @param rigaId - ID della riga di origine
  * @param giorni - giorni di destinazione in formato `YYYY-MM-DD`
+ * @param orePerGiorno - ore da registrare per giorno, dove diverse dall'origine
  */
 export async function duplicaRigaSuGiorni(
   rigaId: string,
   giorni: string[],
-  collaboratoreConsultatoId?: string | null
+  collaboratoreConsultatoId?: string | null,
+  orePerGiorno?: Record<string, number> | null
 ): Promise<ActionResult & { giorniCreati?: number; righeIds?: string[] }> {
   const collaboratore = await richiediCollaboratoreOperativo(
     collaboratoreConsultatoId
@@ -725,6 +774,12 @@ export async function duplicaRigaSuGiorni(
   if (!giorniDestinazione) {
     return { success: false, error: "Scegli almeno un giorno di destinazione" };
   }
+
+  const { errore: erroreOre, ore: oreScelte } = normalizzaOrePerGiorno(
+    orePerGiorno,
+    giorniDestinazione
+  );
+  if (erroreOre) return erroreOre;
 
   if (!riga.offertaId) {
     return {
@@ -775,7 +830,7 @@ export async function duplicaRigaSuGiorni(
         // Mantiene il giorno civile anche quando server e database usano fusi
         // diversi, esattamente come in `creaRiga`.
         data: new Date(Date.UTC(anno, mese - 1, giorno, 12)),
-        ore: riga.ore,
+        ore: oreScelte.get(giornoDestinazione) ?? riga.ore,
         nota: riga.nota,
         categoria: riga.categoria,
         inAffiancamento: riga.inAffiancamento,

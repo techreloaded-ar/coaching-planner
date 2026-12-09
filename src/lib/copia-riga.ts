@@ -1,3 +1,5 @@
+import { validaOre, type RisultatoValidazioneOre } from "@/domain/consuntivi";
+import { sommaOre } from "@/domain/types";
 import type { RigaAttivitaClient } from "@/lib/attivita-contract";
 
 /**
@@ -44,6 +46,71 @@ export function alternaGiorno(
     return { tipo: "tolto", giorni: giorniScelti.filter((g) => g !== giorno) };
   }
   return { tipo: "aggiunto", giorni: [...giorniScelti, giorno].sort() };
+}
+
+/**
+ * Ore scritte a mano per giorno di destinazione, come testo del campo.
+ * Un giorno assente non è stato ritoccato: vale le ore della riga copiata.
+ */
+export type OreScritte = Readonly<Record<string, string>>;
+
+/** Ore da incollare su un giorno: quelle scritte, o quelle della riga copiata. */
+export function oreDelGiorno(
+  oreScritte: OreScritte,
+  giorno: string,
+  oreRiga: number
+): RisultatoValidazioneOre {
+  const testo = oreScritte[giorno];
+  return testo === undefined ? { valido: true, valore: oreRiga } : validaOre(testo);
+}
+
+/** Tiene le ore scritte dei soli giorni ancora scelti: tolto un giorno, riparte dalla riga copiata. */
+export function oreDeiGiorniScelti(
+  oreScritte: OreScritte,
+  giorniScelti: readonly string[]
+): Record<string, string> {
+  const rimaste: Record<string, string> = {};
+  for (const giorno of giorniScelti) {
+    if (oreScritte[giorno] !== undefined) rimaste[giorno] = oreScritte[giorno];
+  }
+  return rimaste;
+}
+
+export interface OreDaIncollare {
+  /** Ore dei soli giorni che differiscono dalla riga copiata: è ciò che va al server. */
+  orePerGiorno: Record<string, number>;
+  /** Primo giorno, in ordine di data, con ore non valide; `null` se sono tutte valide. */
+  errore: { giorno: string; messaggio: string } | null;
+  /** Somma delle ore valide dei giorni scelti. */
+  totale: number;
+  /** Almeno un giorno ha ore diverse dalla riga copiata. */
+  oreDiverse: boolean;
+}
+
+/** Riepilogo delle ore da incollare sui giorni scelti. */
+export function oreDaIncollare(
+  giorniScelti: readonly string[],
+  oreScritte: OreScritte,
+  oreRiga: number
+): OreDaIncollare {
+  const orePerGiorno: Record<string, number> = {};
+  const valide: number[] = [];
+  let errore: OreDaIncollare["errore"] = null;
+  for (const giorno of [...giorniScelti].sort()) {
+    const esito = oreDelGiorno(oreScritte, giorno, oreRiga);
+    if (!esito.valido || esito.valore === undefined) {
+      errore ??= { giorno, messaggio: esito.errore ?? "Valore non valido" };
+      continue;
+    }
+    valide.push(esito.valore);
+    if (esito.valore !== oreRiga) orePerGiorno[giorno] = esito.valore;
+  }
+  return {
+    orePerGiorno,
+    errore,
+    totale: sommaOre(...valide),
+    oreDiverse: Object.keys(orePerGiorno).length > 0,
+  };
 }
 
 export interface GruppoMeseDestinazioni {

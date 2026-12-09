@@ -14,6 +14,16 @@ import { formattaNumeroOre, formattaOre } from "@/lib/formattazione";
 
 type StatoProposte = ProposteCalendarioGiornata["stato"] | "CARICAMENTO";
 
+/** Scintilla: segnala un suggerimento arrivato dall'AI. */
+function IconaSuggerimento({ className }: { className?: string }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className={className}>
+      <path d="M12 2.5l1.9 5.2a3 3 0 0 0 1.8 1.8l5.2 1.9-5.2 1.9a3 3 0 0 0-1.8 1.8L12 20.3l-1.9-5.2a3 3 0 0 0-1.8-1.8L3.1 11.4l5.2-1.9a3 3 0 0 0 1.8-1.8z" />
+      <path d="M19 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" />
+    </svg>
+  );
+}
+
 /**
  * Proposte dal calendario della giornata, lette una volta al montaggio.
  *
@@ -76,8 +86,10 @@ interface SezioneProposteCalendarioProps {
  * Le ore di una proposta confermabile sono un campo: si possono ritoccare
  * (es. 1 → 1,25) e «Conferma» crea la riga con il valore scritto.
  *
- * Le proposte stanno in un pannello chiuso che ne mostra solo il numero;
- * lettura in corso, errore e assenza di proposte restano sempre visibili.
+ * Con proposte la sezione è un avviso in evidenza: dice quante sono e quante
+ * hanno cliente e offerta suggeriti dall'AI, e le apre con «Mostra proposte».
+ * L'elenco parte chiuso, così il form resta dov'è. Lettura in corso, errore e
+ * assenza di proposte restano una striscia discreta, sempre visibile.
  */
 export function SezioneProposteCalendario({
   data,
@@ -165,51 +177,80 @@ export function SezioneProposteCalendario({
 
   const conProposte = stato === "COLLEGATO" && proposte.length > 0;
 
-  // Striscia in cima all'area di inserimento: superficie neutra, separata dal
-  // form da un filetto. Le azioni hanno un'area touch di 40px su smartphone.
+  // Azioni secondarie di una proposta: area touch di 40px su smartphone.
   const classePulsante =
     "inline-flex h-10 items-center rounded-lg border border-zinc-200 bg-white px-3 text-sm font-medium text-testo-secondario transition-colors hover:bg-zinc-50 hover:text-testo-principale focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 sm:h-8 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800";
+
+  // Quante proposte arrivano già con cliente e offerta suggeriti dall'AI.
+  const suggerite = proposte.filter((p) => p.cliente !== null && p.offerta !== null).length;
 
   return (
     <section
       aria-labelledby="titolo-proposte-calendario"
       aria-busy={stato === "CARICAMENTO"}
-      className="border-b border-zinc-200 bg-zinc-50 px-4 py-3 sm:px-5 dark:border-zinc-800 dark:bg-zinc-900/60"
+      data-in-evidenza={conProposte ? "true" : "false"}
+      // Con proposte la striscia diventa un avviso: fondo e banda rosa, perché
+      // un suggerimento pronto non passi inosservato. Senza, resta discreta.
+      className={
+        conProposte
+          ? "border-b border-rose-200 bg-rose-50 px-4 py-3 shadow-[inset_3px_0_0] shadow-rose-600 sm:px-5 dark:border-rose-500/30 dark:bg-rose-500/10 dark:shadow-rose-400"
+          : "border-b border-zinc-200 bg-zinc-50 px-4 py-3 sm:px-5 dark:border-zinc-800 dark:bg-zinc-900/60"
+      }
     >
-      <h2
-        id="titolo-proposte-calendario"
-        className="text-[13px] font-medium text-testo-secondario"
-      >
-        {conProposte ? (
-          // Pattern accordion: il pulsante nel titolo apre e chiude l'elenco.
+      {conProposte ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <span
+            aria-hidden="true"
+            className="grid h-[34px] w-[34px] flex-none place-items-center rounded-[9px] bg-rose-600 text-white dark:bg-rose-500"
+          >
+            <IconaSuggerimento className="h-[18px] w-[18px]" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2
+              id="titolo-proposte-calendario"
+              className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-50"
+            >
+              {proposte.length === 1
+                ? "1 proposta dal calendario"
+                : `${proposte.length} proposte dal calendario`}
+            </h2>
+            <p data-testid="sintesi-proposte" className="text-[13px] text-testo-secondario">
+              {suggerite > 0
+                ? `${suggerite} con cliente e offerta suggeriti dall'AI`
+                : "Cliente e offerta da scegliere"}
+            </p>
+          </div>
+          {/* Pattern disclosure: il pulsante apre e chiude l'elenco, che parte chiuso. */}
           <button
             type="button"
             aria-expanded={aperto}
             aria-controls="elenco-proposte-calendario"
             onClick={() => setAperto((corrente) => !corrente)}
-            className="-mx-1 inline-flex min-h-10 items-center gap-1.5 rounded-md px-1 hover:text-testo-principale focus-visible:outline-2 focus-visible:outline-rose-600 sm:min-h-8"
+            className="inline-flex h-10 flex-none cursor-pointer items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 text-sm font-semibold text-white transition-colors hover:bg-rose-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 sm:h-9 dark:bg-rose-500 dark:hover:bg-rose-400"
           >
+            {aperto ? "Nascondi proposte" : "Mostra proposte"}
             <svg
               aria-hidden="true"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              strokeWidth={1.5}
+              strokeWidth={2}
               strokeLinecap="round"
               strokeLinejoin="round"
-              className={`h-4 w-4 text-testo-metadati transition-transform ${aperto ? "rotate-90" : ""}`}
+              className={`h-4 w-4 transition-transform ${aperto ? "rotate-180" : ""}`}
             >
-              <path d="m9 6 6 6-6 6" />
+              <path d="m6 9 6 6 6-6" />
             </svg>
-            Proposte dal calendario
-            <span className="font-normal text-testo-metadati">
-              · {proposte.length} da proporre
-            </span>
           </button>
-        ) : (
-          "Proposte dal calendario"
-        )}
-      </h2>
+        </div>
+      ) : (
+        <h2
+          id="titolo-proposte-calendario"
+          className="text-[13px] font-medium text-testo-secondario"
+        >
+          Proposte dal calendario
+        </h2>
+      )}
 
       {stato === "CARICAMENTO" && (
         <p className="mt-1 text-sm text-testo-metadati">
@@ -241,7 +282,7 @@ export function SezioneProposteCalendario({
         <ul
           id="elenco-proposte-calendario"
           hidden={!aperto}
-          className="mt-2 divide-y divide-zinc-200 border-t border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800"
+          className="mt-3 divide-y divide-rose-200 border-t border-rose-200 dark:divide-rose-500/20 dark:border-rose-500/30"
         >
           {proposte.map((proposta) => {
             const associata = proposta.cliente !== null && proposta.offerta !== null;
@@ -269,8 +310,14 @@ export function SezioneProposteCalendario({
                           {proposta.cliente!.ragioneSociale}
                           {" · "}
                           {[proposta.offerta!.codice, proposta.offerta!.descrizione].filter(Boolean).join(" — ")}
-                          {/* Cliente e offerta arrivano solo da Jev sopra la soglia di confidenza. */}
-                          <span className="text-testo-metadati"> · Suggerito dall&apos;AI</span>
+                          {/* Cliente e offerta arrivano solo da Jev sopra la soglia di confidenza. */}{" "}
+                          <span
+                            data-testid="badge-suggerito-ai"
+                            className="ml-1 inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-rose-200 bg-white px-2 align-[1px] text-xs font-semibold text-rose-700 dark:border-rose-500/40 dark:bg-zinc-900 dark:text-rose-300"
+                          >
+                            <IconaSuggerimento className="h-[11px] w-[11px]" />
+                            Suggerito dall&apos;AI
+                          </span>
                         </>
                       ) : (
                         <span className="text-amber-800 dark:text-amber-300">

@@ -1249,6 +1249,57 @@ describe("duplicaRigaSuGiorni", () => {
     });
   });
 
+  it("registra per ogni giorno le ore scelte e, dove mancano, quelle della riga di origine", async () => {
+    const giorni = ["2026-03-17", "2026-03-24", "2026-04-07"];
+
+    const result = await duplicaRigaSuGiorni("riga-1", giorni, null, {
+      "2026-03-17": 3,
+      "2026-04-07": 2.25,
+      // Un giorno che non è una destinazione viene ignorato.
+      "2026-05-05": 8,
+    });
+
+    expect(result.success).toBe(true);
+    expect(mockRigaAttivita.createManyAndReturn).toHaveBeenCalledWith({
+      select: { id: true },
+      data: [
+        { ...copiaAttesaPer("2026-03-17"), ore: 3 },
+        copiaAttesaPer("2026-03-24"),
+        { ...copiaAttesaPer("2026-04-07"), ore: 2.25 },
+      ],
+    });
+  });
+
+  it.each([
+    ["zero", 0],
+    ["oltre le 24 ore", 24.5],
+    ["con più di due decimali", 1.234],
+    ["non numeriche", "3" as unknown as number],
+    ["non finite", Number.NaN],
+  ])("rifiuta ore %s su un giorno senza creare alcuna riga", async (_caso, ore) => {
+    const result = await duplicaRigaSuGiorni("riga-1", ["2026-03-17", "2026-03-24"], null, {
+      "2026-03-24": ore,
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("24/03/2026");
+    expect(mockRigaAttivita.createManyAndReturn).not.toHaveBeenCalled();
+    aspettataNessunaInvalidazione();
+  });
+
+  it("rifiuta ore per giorno che non siano un elenco di valori per data", async () => {
+    const result = await duplicaRigaSuGiorni(
+      "riga-1",
+      ["2026-03-17"],
+      null,
+      [3] as unknown as Record<string, number>
+    );
+
+    expect(result.success).toBe(false);
+    expect(mockRigaAttivita.createManyAndReturn).not.toHaveBeenCalled();
+    aspettataNessunaInvalidazione();
+  });
+
   it("rifiuta una lista di giorni vuota senza scrivere né invalidare", async () => {
     const result = await duplicaRigaSuGiorni("riga-1", []);
 

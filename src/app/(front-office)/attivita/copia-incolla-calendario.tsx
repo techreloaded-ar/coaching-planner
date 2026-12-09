@@ -13,6 +13,7 @@ import {
   meseBreve,
   motivoNonCopiabile,
   raggruppaPerMese,
+  type OreDaIncollare,
 } from "@/lib/copia-riga";
 import { formattaEuro, formattaOre } from "@/lib/formattazione";
 import type { AppuntiRiga, EsitoIncolla } from "./appunti-riga";
@@ -99,11 +100,85 @@ function etichettaRimborso(riga: RigaAttivitaClient): string | null {
 }
 
 // ═══════════════════════════════════════════════════════════════
+// Campo ore del giorno scelto
+// ═══════════════════════════════════════════════════════════════
+
+/**
+ * Campo ore dentro l'anteprima della riga su un giorno scelto: le ore sono
+ * l'unico dato che può cambiare da un giorno all'altro.
+ *
+ * Appena il giorno viene aggiunto il campo prende il focus con il valore
+ * selezionato, così basta scrivere il numero. Un campo che compare per altre
+ * ragioni (cambio mese, rimontaggio del calendario) non ruba il focus: lo
+ * prende solo il giorno segnato `daAttivare`, una volta.
+ */
+export function CampoOreIncolla({
+  giorno,
+  testo,
+  valido,
+  daAttivare,
+  disabilitato,
+  onAttivato,
+  onCambia,
+}: {
+  giorno: string;
+  /** Testo mostrato: quello scritto, o le ore della riga copiata. */
+  testo: string;
+  valido: boolean;
+  /** Il giorno è appena stato aggiunto alle destinazioni: il campo prende il focus. */
+  daAttivare: boolean;
+  disabilitato: boolean;
+  /** Il campo ha preso il focus: la richiesta è consumata. */
+  onAttivato: () => void;
+  onCambia: (testo: string) => void;
+}) {
+  const riferimento = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!daAttivare) return;
+    riferimento.current?.focus({ preventScroll: true });
+    riferimento.current?.select();
+    onAttivato();
+  }, [daAttivare, onAttivato]);
+
+  return (
+    <input
+      ref={riferimento}
+      type="text"
+      inputMode="decimal"
+      autoComplete="off"
+      data-testid="ore-incolla"
+      aria-label={`Ore da incollare su ${dataEstesa(giorno)}`}
+      aria-invalid={valido ? undefined : true}
+      disabled={disabilitato}
+      value={testo}
+      onChange={(evento) => onCambia(evento.target.value)}
+      // Il clic su un campo non ancora attivo seleziona il valore intero:
+      // senza questo il rilascio del mouse lascerebbe solo il cursore.
+      onMouseDown={(evento) => {
+        if (document.activeElement === evento.currentTarget) return;
+        evento.preventDefault();
+        evento.currentTarget.focus({ preventScroll: true });
+        evento.currentTarget.select();
+      }}
+      onFocus={(evento) => evento.currentTarget.select()}
+      className={`relative z-[2] h-[22px] w-10 shrink-0 rounded-[5px] border bg-white px-1 text-right text-[13px] font-bold tabular-nums text-zinc-900 focus:outline-none focus:ring-2 disabled:opacity-60 dark:bg-zinc-900 dark:text-zinc-50 ${
+        valido
+          ? "border-rose-300 focus:border-rose-600 focus:ring-rose-600/35 dark:border-rose-700"
+          : "border-red-500 focus:border-red-600 focus:ring-red-600/35 dark:border-red-500"
+      }`}
+    />
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
 // Vassoio degli appunti
 // ═══════════════════════════════════════════════════════════════
 
 interface VassoioAppuntiProps {
   appunti: AppuntiRiga;
+  /** Ore dei giorni scelti: totale da incollare ed eventuale giorno da correggere. */
+  ore: OreDaIncollare | null;
   /** Mese mostrato dal calendario, per evidenziarne il gruppo di destinazioni. */
   tokenVisualizzato: string;
   /** Avviso non bloccante, per esempio il clic sul giorno di origine. */
@@ -122,6 +197,7 @@ interface VassoioAppuntiProps {
  */
 export function VassoioAppunti({
   appunti,
+  ore,
   tokenVisualizzato,
   avviso,
   errore,
@@ -134,6 +210,7 @@ export function VassoioAppunti({
   const gruppi = raggruppaPerMese(giorniScelti);
   const rimborso = etichettaRimborso(riga);
   const nessunGiorno = giorniScelti.length === 0;
+  const erroreOre = ore?.errore ?? null;
 
   return (
     <section
@@ -201,7 +278,7 @@ export function VassoioAppunti({
             data-testid="conferma-incolla"
             attesaEsterna={inCorso}
             etichettaAttesa="Incollo…"
-            disabled={nessunGiorno}
+            disabled={nessunGiorno || erroreOre !== null}
             onClick={onConferma}
             className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[9px] bg-rose-600 px-3.5 text-sm font-semibold text-white transition hover:bg-rose-500"
           >
@@ -238,13 +315,23 @@ export function VassoioAppunti({
             </button>
           ))
         )}
+        {!nessunGiorno && ore && !erroreOre && (
+          <span data-testid="totale-ore-incolla" className="font-semibold tabular-nums text-white">
+            {formattaOre(ore.totale)} in tutto
+          </span>
+        )}
+        {erroreOre && (
+          <span role="alert" data-testid="errore-ore-incolla" className="font-medium text-red-300">
+            Correggi le ore del {dataEstesa(erroreOre.giorno)}: {erroreOre.messaggio}
+          </span>
+        )}
         {avviso && (
           <span role="status" data-testid="avviso-incolla" className="font-medium text-amber-300">
             {avviso}
           </span>
         )}
         <span className="ml-auto hidden text-zinc-400 md:inline">
-          Un clic aggiunge, un secondo toglie · la selezione resta cambiando mese
+          Un clic aggiunge il giorno, un secondo lo toglie · le ore si scrivono nel giorno scelto
         </span>
         <span className="hidden text-zinc-400 md:inline">
           <kbd className="rounded-[4px] border border-zinc-700 bg-zinc-800 px-1 font-sans text-[11px] font-semibold text-zinc-200">
@@ -340,7 +427,10 @@ export function EsitoIncollaBanner({
           <>
             Riga incollata su {etichettaGiorni(giorni.length)}
             <div className="mt-0.5 text-xs font-normal">
-              {riga.cliente.ragioneSociale} · {codiceOfferta(riga)} · {formattaOre(riga.ore)}
+              {riga.cliente.ragioneSociale} · {codiceOfferta(riga)} ·{" "}
+              {esito.oreTotali != null
+                ? `${formattaOre(esito.oreTotali)} in tutto`
+                : formattaOre(riga.ore)}
               {rimborso != null && <> · rimborso «{rimborso}» incluso</>} — {descriviGiorni(giorni)}
             </div>
           </>

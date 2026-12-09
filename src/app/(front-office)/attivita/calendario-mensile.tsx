@@ -22,6 +22,8 @@ import {
   dataEstesa,
   mesiDeiGiorni,
   motivoNonCopiabile,
+  oreDaIncollare,
+  oreDelGiorno,
 } from "@/lib/copia-riga";
 import { urlDelFoglio } from "@/lib/url-foglio-attivita";
 import {
@@ -33,6 +35,7 @@ import {
 } from "./attivita-cache-provider";
 import { useAppuntiRiga } from "./appunti-riga";
 import {
+  CampoOreIncolla,
   EsitoIncollaBanner,
   IconaCopia,
   IconaScelto,
@@ -370,6 +373,9 @@ export default function CalendarioMensile({
   const [menuCopia, setMenuCopia] = useState<MenuCopiaAperto | null>(null);
   const [giornoInLettura, setGiornoInLettura] = useState<string | null>(null);
   const [erroreCopia, setErroreCopia] = useState<string | null>(null);
+  /** Giorno appena aggiunto alle destinazioni: il suo campo ore prende il focus. */
+  const [giornoDaAttivare, setGiornoDaAttivare] = useState<string | null>(null);
+  const campoOreAttivato = useCallback(() => setGiornoDaAttivare(null), []);
   /** Pulsante «Copia» che ha aperto il menu: riceve di nuovo il focus alla chiusura. */
   const pulsanteMenu = useRef<HTMLButtonElement | null>(null);
 
@@ -429,11 +435,24 @@ export default function CalendarioMensile({
       return;
     }
     setAvvisoIncolla(null);
+    // Il giorno aggiunto parte dalle ore copiate, con il campo pronto da riscrivere.
+    setGiornoDaAttivare(esito.tipo === "aggiunto" ? giorno : null);
     appuntiRiga?.impostaGiorni(esito.giorni);
   }
 
+  // Ore di ogni giorno scelto: quelle scritte nel campo, o quelle della riga copiata.
+  const oreIncolla = useMemo(
+    () =>
+      appunti
+        ? oreDaIncollare(appunti.giorniScelti, appunti.oreScritte, appunti.riga.ore)
+        : null,
+    [appunti]
+  );
+
   async function confermaIncolla() {
-    if (!appunti || appunti.giorniScelti.length === 0 || incollaInCorso) return;
+    if (!appunti || !oreIncolla || appunti.giorniScelti.length === 0 || incollaInCorso) return;
+    // Un valore non valido blocca la conferma: il vassoio dice quale giorno correggere.
+    if (oreIncolla.errore) return;
     const giorni = appunti.giorniScelti;
     setErroreIncolla(null);
     setAvvisoIncolla(null);
@@ -442,7 +461,8 @@ export default function CalendarioMensile({
       const risultato = await duplicaRigaSuGiorni(
         appunti.riga.id,
         giorni,
-        collaboratoreConsultatoId
+        collaboratoreConsultatoId,
+        oreIncolla.orePerGiorno
       );
       if (!risultato.success) {
         // La selezione resta: il rifiuto non deve costare il lavoro già fatto.
@@ -453,7 +473,11 @@ export default function CalendarioMensile({
       // mostrati, che entrando serviranno le righe nuove senza ricaricare.
       cache?.invalidate(...mesiDeiGiorni(giorni));
       cacheGiornate?.invalidate(...giorni);
-      appuntiRiga?.incollata(giorni, risultato.righeIds ?? []);
+      appuntiRiga?.incollata(
+        giorni,
+        risultato.righeIds ?? [],
+        oreIncolla.oreDiverse ? oreIncolla.totale : null
+      );
       // Rilettura del mese mostrato: la griglia la adotta tramite `subscribe`.
       void cache?.revalida(intentoCorrente.current.token).catch(() => undefined);
     } catch {
@@ -513,9 +537,6 @@ export default function CalendarioMensile({
   const giorniSettimana = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"];
 
   return (
-    // Il contenitore misura lo spazio reale accanto alla sidebar (espansa o
-    // compressa): la legenda va a lato della griglia solo se ci sta.
-    <div className="@container w-full">
     <div className="mx-auto w-full max-w-[1080px] px-8 py-7 max-sm:px-4 max-sm:py-5">
       {/* ── Barra navigazione mese ── */}
       {/* Su smartphone la barra è compatta, su due righe: frecce e mese, poi
@@ -668,8 +689,7 @@ export default function CalendarioMensile({
         </div>
       )}
 
-      {/* ── Griglia calendario e legenda ── */}
-      <div className="relative">
+      {/* ── Griglia calendario ── */}
       <section
         className="relative overflow-hidden rounded-[11px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
         aria-label="Calendario mensile delle attività"
@@ -744,9 +764,14 @@ export default function CalendarioMensile({
               .join(" ");
 
             const sintesiGiorno = haAttivita ? sintesi[key] : null;
-            // Totale del giorno scelto: ciò che contiene già più la riga in anteprima.
-            const oreGiorno = scelto && appunti
-              ? sommaOre(sintesiGiorno?.oreTotali ?? 0, appunti.riga.ore)
+            // Ore da incollare sul giorno scelto, come le ha lasciate il suo campo.
+            const oreScelte = scelto && appunti
+              ? oreDelGiorno(appunti.oreScritte, key, appunti.riga.ore)
+              : null;
+            // Totale del giorno scelto: ciò che contiene già più la riga in
+            // anteprima. Con ore non valide resta quello che il giorno ha già.
+            const oreGiorno = oreScelte?.valido && oreScelte.valore !== undefined
+              ? sommaOre(sintesiGiorno?.oreTotali ?? 0, oreScelte.valore)
               : sintesiGiorno?.oreTotali ?? null;
 
             const contenuto = (
@@ -762,20 +787,26 @@ export default function CalendarioMensile({
                     }`}
                   />
                 )}
-                {/* In cima: numero del giorno (con «Oggi» o «Origine») e, a destra, il conteggio righe. */}
+                {/* In cima: numero del giorno (con «Oggi» o «Origine») e, a destra, il conteggio righe.
+                    Il numero è il dato dominante della cella: grande, e in
+                    grassetto scuro nei giorni con attività. */}
                 <div className="flex w-full items-center gap-1.5 max-sm:flex-col max-sm:gap-0.5">
                   <span
                     data-testid="numero-giorno"
-                    className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm tabular-nums max-sm:h-[26px] max-sm:w-[26px] max-sm:text-[13px] ${
+                    className={`inline-flex shrink-0 items-center leading-none tabular-nums max-sm:h-[26px] max-sm:min-w-[26px] max-sm:justify-center max-sm:text-[15px] ${
                       isToday
-                        ? "bg-rose-600 font-semibold text-white dark:bg-rose-400 dark:text-zinc-900"
-                        : scelto
-                          ? "font-semibold text-rose-700 dark:text-rose-300"
-                          : cella.fuoriMese
-                            ? "font-normal text-testo-metadati"
-                            : cella.isWeekend
-                              ? "font-medium text-testo-metadati"
-                              : "font-medium text-testo-secondario"
+                        ? "h-8 min-w-8 justify-center rounded-full bg-rose-600 px-1.5 text-lg font-bold text-white max-sm:px-0 dark:bg-rose-400 dark:text-zinc-900"
+                        : `h-7 min-w-7 justify-start text-xl ${
+                            scelto
+                              ? "font-bold text-rose-700 dark:text-rose-300"
+                              : cella.fuoriMese
+                                ? "font-normal text-testo-metadati"
+                                : haAttivita
+                                  ? "font-bold text-zinc-900 dark:text-zinc-50"
+                                  : cella.isWeekend
+                                    ? "font-medium text-testo-metadati"
+                                    : "font-medium text-testo-secondario"
+                          }`
                     }`}
                   >
                     {cellaData.getDate()}
@@ -857,25 +888,38 @@ export default function CalendarioMensile({
                     {scelto && appunti && (
                       <span
                         data-testid="anteprima-incolla"
-                        className="flex min-w-0 items-baseline gap-1.5 rounded-[5px] border border-dashed border-rose-300 bg-white/70 px-1 text-xs font-semibold leading-[1.35] text-rose-700 dark:border-rose-700 dark:bg-zinc-900/40 dark:text-rose-300"
+                        className="flex min-w-0 items-center gap-1.5 rounded-[5px] border border-dashed border-rose-300 bg-white/70 px-1 py-0.5 text-xs font-semibold leading-[1.35] text-rose-700 dark:border-rose-700 dark:bg-zinc-900/40 dark:text-rose-300"
                       >
                         <span aria-hidden="true">+</span>
                         <span className="min-w-0 flex-1 truncate">{appunti.riga.cliente.ragioneSociale}</span>{" "}
-                        <span className="shrink-0 tabular-nums">{formattaOre(appunti.riga.ore)}</span>
+                        {/* Le ore del giorno si riscrivono qui: il campo sta sopra
+                            il pulsante della cella, che toglie il giorno. */}
+                        <CampoOreIncolla
+                          giorno={key}
+                          testo={appunti.oreScritte[key] ?? formattaNumeroOre(appunti.riga.ore)}
+                          valido={oreScelte?.valido ?? true}
+                          daAttivare={giornoDaAttivare === key}
+                          disabilitato={incollaInCorso}
+                          onAttivato={campoOreAttivato}
+                          onCambia={(testo) => appuntiRiga?.impostaOre(key, testo)}
+                        />
+                        <span aria-hidden="true" className="shrink-0 font-medium text-testo-secondario">
+                          h
+                        </span>
                       </span>
                     )}
                   </div>
                 )}
-                {/* In fondo: le ore totali, il dato dominante della giornata. */}
+                {/* In fondo: le ore totali della giornata, in secondo piano rispetto alla data. */}
                 {oreGiorno !== null && (
                   <div
                     data-testid="totali-giorno"
-                    className={`mt-auto whitespace-nowrap text-[22px] font-semibold leading-none tabular-nums max-sm:mt-0 max-sm:text-[13px] ${
+                    className={`mt-auto whitespace-nowrap text-[15px] font-semibold leading-none tabular-nums max-sm:mt-0 max-sm:text-[13px] ${
                       scelto ? "text-rose-700 dark:text-rose-300" : "text-testo-principale"
                     }`}
                   >
                     {formattaNumeroOre(oreGiorno)}
-                    <span className="text-sm font-medium text-testo-secondario max-sm:text-xs max-sm:font-normal max-sm:text-testo-metadati">
+                    <span className="text-[13px] font-medium text-testo-secondario max-sm:text-xs max-sm:font-normal max-sm:text-testo-metadati">
                       {" "}h
                     </span>
                   </div>
@@ -886,22 +930,29 @@ export default function CalendarioMensile({
             // ── Modalità incolla: la cella è una destinazione da scegliere ──
             if (inIncolla) {
               if (destinazioneSelezionabile && !origine) {
+                // Il pulsante che aggiunge o toglie il giorno copre la cella; il
+                // campo ore dell'anteprima gli sta sopra, perché un campo non
+                // può stare dentro un pulsante.
                 return (
-                  <button
+                  <div
                     key={key}
-                    type="button"
-                    onClick={() => alternaDestinazione(key)}
-                    aria-pressed={scelto}
-                    aria-label={`Incolla su ${dataEstesa(key)}`}
-                    className={classiGiorno}
+                    className={`${classiGiorno} isolate`}
                     data-testid="cella-giorno"
                     data-giorno={key}
                     data-scelto={scelto ? "true" : "false"}
                     data-con-attivita={haAttivita ? "true" : "false"}
                     data-fuori-mese="false"
                   >
+                    <button
+                      type="button"
+                      onClick={() => alternaDestinazione(key)}
+                      aria-pressed={scelto}
+                      aria-label={`Incolla su ${dataEstesa(key)}`}
+                      data-testid="destinazione-incolla"
+                      className="absolute inset-0 z-[1] cursor-pointer focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-indigo-500 dark:focus-visible:outline-indigo-400"
+                    />
                     {contenuto}
-                  </button>
+                  </div>
                 );
               }
               if (origine) {
@@ -993,68 +1044,11 @@ export default function CalendarioMensile({
         </div>
       </section>
 
-      {/* ── Legenda: descrive esattamente gli stati della griglia ──
-          Sotto la griglia; a lato, in verticale, quando lo spazio libero accanto
-          al calendario la contiene senza restringerlo. */}
-      <div
-        role="group"
-        aria-label="Legenda del calendario"
-        data-testid="legenda-calendario"
-        className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-testo-secondario @min-[1420px]:absolute @min-[1420px]:top-0 @min-[1420px]:left-full @min-[1420px]:mt-0 @min-[1420px]:ml-5 @min-[1420px]:w-[176px] @min-[1520px]:w-[226px] @min-[1420px]:flex-col @min-[1420px]:flex-nowrap @min-[1420px]:items-start @min-[1420px]:gap-y-3"
-      >
-        <span className="inline-flex items-center gap-[7px]">
-          <span className="h-3.5 w-3.5 shrink-0 rounded-[4px] border border-zinc-200 bg-zinc-50 shadow-[inset_3px_0_0] shadow-zinc-400 dark:border-zinc-700 dark:bg-zinc-800/50 dark:shadow-zinc-500" />
-          Giorno con attività registrate
-        </span>
-        <span className="inline-flex items-center gap-[7px]">
-          <span className="h-3.5 w-3.5 shrink-0 rounded-full bg-rose-600 dark:bg-rose-400" />
-          Oggi
-        </span>
-        <span className="inline-flex items-center gap-[7px]">
-          <span className="h-3.5 w-3.5 shrink-0 rounded-[4px] border border-amber-300 bg-amber-50 shadow-[inset_3px_0_0] shadow-amber-500 dark:border-amber-700 dark:bg-amber-950/30 dark:shadow-amber-400" />
-          Righe su offerte non abilitate
-        </span>
-        <span className="inline-flex items-center gap-[7px]">
-          <span className="h-3.5 w-3.5 shrink-0 rounded-[4px] border border-zinc-200 bg-[repeating-linear-gradient(135deg,rgb(113_113_122/0.3)_0_2px,transparent_2px_5px)] dark:border-zinc-700 dark:bg-[repeating-linear-gradient(135deg,rgb(161_161_170/0.3)_0_2px,transparent_2px_5px)]" />
-          Sabato e domenica
-        </span>
-        <span className="inline-flex items-center gap-[7px]">
-          <span className="h-3.5 w-3.5 shrink-0 rounded-[4px] border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900" />
-          Nessuna attività
-        </span>
-        <span className="inline-flex items-center gap-[7px]">
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-            className="h-3.5 w-3.5 shrink-0 text-testo-metadati"
-            aria-hidden="true"
-          >
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-            <path d="M14 2v6h6M16 13H8M16 17H8M10 9H8" />
-          </svg>
-          Numero di righe
-        </span>
-        {inIncolla && (
-          <>
-            <span className="inline-flex items-center gap-[7px]">
-              <span className="text-xs font-semibold text-rose-700 dark:text-rose-400">Origine</span>
-              Giorno della riga copiata
-            </span>
-            <span className="inline-flex items-center gap-[7px]">
-              <span className="h-3.5 w-3.5 shrink-0 rounded-[4px] border-2 border-rose-600 bg-rose-50 dark:border-rose-400 dark:bg-rose-500/10" />
-              Scelto per l&apos;incolla
-            </span>
-          </>
-        )}
-      </div>
-      </div>
-
       {/* ── Vassoio degli appunti: sempre visibile in modalità incolla ── */}
       {appunti && (
         <VassoioAppunti
           appunti={appunti}
+          ore={oreIncolla}
           tokenVisualizzato={tokenVisualizzato}
           avviso={avvisoIncolla}
           errore={erroreIncolla}
@@ -1073,7 +1067,6 @@ export default function CalendarioMensile({
           onChiudi={chiudiMenu}
         />
       )}
-    </div>
     </div>
   );
 }
