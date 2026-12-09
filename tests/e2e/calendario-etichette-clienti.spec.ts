@@ -91,7 +91,7 @@ test.describe("US-034 Etichette cliente nel calendario mensile", () => {
     await expect(cella.getByTestId("totali-giorno")).toHaveText("9 h");
 
     // Il numero di righe sta in cima, sulla riga del numero del giorno; i
-    // clienti al centro e le ore totali, dato dominante, in fondo alla cella.
+    // clienti al centro e le ore totali in fondo alla cella, più piccole della data.
     const numeroGiorno = await cella.getByTestId("numero-giorno").boundingBox();
     const numeroRighe = await cella.getByTestId("numero-righe").boundingBox();
     const totaliGiorno = await cella.getByTestId("totali-giorno").boundingBox();
@@ -103,6 +103,7 @@ test.describe("US-034 Etichette cliente nel calendario mensile", () => {
     expect(totaliGiorno!.y).toBeGreaterThanOrEqual(
       ultimoCliente!.y + ultimoCliente!.height,
     );
+    expect(numeroGiorno!.height).toBeGreaterThan(totaliGiorno!.height);
 
     // AC-3: un terzo cliente nello stesso giorno introduce l'indicatore "+1"
     // dopo le prime due etichette, che restano quelle di A e B.

@@ -192,7 +192,8 @@ test.describe("US-058 Selettore di mese compatto sull'etichetta", () => {
     // ── AC-5: chiusura con un clic fuori, su un elemento non navigante ──
     const pannelloClic = await apriSelettore(page);
     await pannelloClic.getByRole("button", { name: "Anno successivo" }).click();
-    await page.getByText("Giorno con attività registrate").click();
+    // L'intestazione dell'ultima colonna: dentro la pagina, lontana dal pannello.
+    await calendario.getByText("Dom", { exact: true }).click();
 
     await expect(pannelloClic).toBeHidden();
     await expect(trigger).toHaveText(etichettaMeseCorrente());

@@ -96,9 +96,28 @@ function vassoio(page: Page): Locator {
   return page.getByTestId("vassoio-appunti");
 }
 
-/** Cella di un giorno: link fuori dalla modalità incolla, pulsante dentro. */
+/** Cella di un giorno: link fuori dalla modalità incolla, riquadro della destinazione dentro. */
 function cella(page: Page, giorno: string): Locator {
   return page.locator(`[data-testid="cella-giorno"][data-giorno="${giorno}"]`);
+}
+
+/** In modalità incolla: il pulsante che aggiunge o toglie il giorno dalle destinazioni. */
+function destinazione(page: Page, giorno: string): Locator {
+  return cella(page, giorno).getByRole("button", { name: /^Incolla su / });
+}
+
+/** Campo ore dentro l'anteprima della riga su un giorno scelto. */
+function campoOre(page: Page, giorno: string): Locator {
+  return cella(page, giorno).getByRole("textbox", { name: /^Ore da incollare su / });
+}
+
+/**
+ * Toglie un giorno già scelto: il clic cade sull'angolo della cella, accanto
+ * al numero del giorno, perché sul campo ore servirebbe a correggerle.
+ */
+async function togliDestinazione(page: Page, giorno: string) {
+  await destinazione(page, giorno).click({ position: { x: 12, y: 12 } });
+  await expect(destinazione(page, giorno)).toHaveAttribute("aria-pressed", "false");
 }
 
 async function attendiCalendarioIdratato(page: Page) {
@@ -169,28 +188,30 @@ test.describe("Copia e incolla di una riga sul calendario", () => {
 
     // Un clic aggiunge, un secondo toglie.
     for (const giorno of [GIORNO_A, GIORNO_TOLTO, GIORNO_B]) {
-      await cella(page, giorno).click();
-      await expect(cella(page, giorno)).toHaveAttribute("aria-pressed", "true");
+      await destinazione(page, giorno).click();
+      await expect(destinazione(page, giorno)).toHaveAttribute("aria-pressed", "true");
     }
-    await cella(page, GIORNO_TOLTO).click();
-    await expect(cella(page, GIORNO_TOLTO)).toHaveAttribute("aria-pressed", "false");
+    await togliDestinazione(page, GIORNO_TOLTO);
 
     // Il giorno scelto mostra la riga in anteprima e il totale risultante.
     await expect(cella(page, GIORNO_A).getByTestId("anteprima-incolla")).toContainText(
       ragioneSociale,
     );
     await expect(cella(page, GIORNO_A).getByTestId("totali-giorno")).toHaveText("6 h");
+    // Senza ritocchi il campo del giorno propone le ore della riga copiata.
+    await expect(campoOre(page, GIORNO_A)).toHaveValue("6");
 
     // ── La selezione resta cambiando mese ──
     await page.getByRole("button", { name: "Mese precedente" }).click();
     await expect(page).toHaveURL(`/attivita?mese=${MESE_PRECEDENTE}`);
-    await cella(page, GIORNO_MESE_PRECEDENTE).click();
-    await expect(cella(page, GIORNO_MESE_PRECEDENTE)).toHaveAttribute("aria-pressed", "true");
+    await destinazione(page, GIORNO_MESE_PRECEDENTE).click();
+    await expect(destinazione(page, GIORNO_MESE_PRECEDENTE)).toHaveAttribute("aria-pressed", "true");
 
     const gruppi = vassoio(page).getByTestId("gruppo-destinazioni");
     await expect(gruppi).toHaveCount(2);
     await expect(vassoio(page).locator(`[data-mese="${MESE}"]`)).toContainText("17 · 24");
     await expect(page.getByTestId("conferma-incolla")).toHaveText(/Incolla su 3 giorni/);
+    await expect(vassoio(page).getByTestId("totale-ore-incolla")).toHaveText("18 h in tutto");
 
     // ── Conferma unica ──
     await page.getByTestId("conferma-incolla").click();
@@ -246,9 +267,10 @@ test.describe("Copia e incolla di una riga sul calendario", () => {
     await expect(vassoio(page)).toBeVisible();
     await expect(cella(page, GIORNO_ORIGINE).getByTestId("etichetta-origine")).toBeVisible();
 
-    // Esc esce senza scrivere nulla.
-    await cella(page, GIORNO_A).click();
-    await expect(cella(page, GIORNO_A)).toHaveAttribute("aria-pressed", "true");
+    // Esc esce senza scrivere nulla, anche con il campo ore del giorno attivo.
+    await destinazione(page, GIORNO_A).click();
+    await expect(destinazione(page, GIORNO_A)).toHaveAttribute("aria-pressed", "true");
+    await expect(campoOre(page, GIORNO_A)).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(vassoio(page)).toHaveCount(0);
     await expect(cella(page, GIORNO_A)).toHaveAttribute("data-con-attivita", "false");
@@ -257,9 +279,9 @@ test.describe("Copia e incolla di una riga sul calendario", () => {
     await page.getByRole("button", { name: /^Copia una riga del 11 / }).click();
     await expect(vassoio(page)).toBeVisible();
     // Da tastiera: il giorno è raggiungibile e si sceglie con Invio.
-    await cella(page, GIORNO_B).focus();
+    await destinazione(page, GIORNO_B).focus();
     await page.keyboard.press("Enter");
-    await expect(cella(page, GIORNO_B)).toHaveAttribute("aria-pressed", "true");
+    await expect(destinazione(page, GIORNO_B)).toHaveAttribute("aria-pressed", "true");
     await vassoio(page).getByRole("button", { name: "Annulla" }).click();
     await expect(vassoio(page)).toHaveCount(0);
 
@@ -333,7 +355,7 @@ test.describe("Copia e incolla di una riga sul calendario", () => {
     await expect(voce.getByRole("button", { name: /^Copia la riga/ })).toBeDisabled();
 
     // Un clic fuori chiude il menu senza effetti.
-    await page.getByRole("group", { name: "Legenda del calendario" }).click();
+    await page.getByTestId("riepilogo-mese-calendario").click();
     await expect(menu).toHaveCount(0);
     await expect(vassoio(page)).toHaveCount(0);
 
@@ -363,14 +385,81 @@ test.describe("Copia e incolla di una riga sul calendario", () => {
     await expect(page).toHaveURL(`/attivita?mese=${MESE}`);
     await attendiCalendarioIdratato(page);
     await expect(vassoio(page)).toBeVisible();
-    await cella(page, GIORNO_A).click();
-    await cella(page, GIORNO_B).click();
+    await destinazione(page, GIORNO_A).click();
+    await destinazione(page, GIORNO_B).click();
     await page.getByTestId("conferma-incolla").click();
     await expect(page.getByTestId("esito-incolla")).toContainText("Riga incollata su 2 giorni");
 
     await page.getByRole("link", { name: "Elenco" }).click();
     await expect(page).toHaveURL(`/attivita?mese=${MESE}&vista=elenco`);
     await expect(page.getByTestId("riga-elenco").filter({ hasText: nota })).toHaveCount(3);
+  });
+
+  test("le ore di ogni giorno si riscrivono nel campo del giorno scelto; un valore non valido blocca la conferma e ogni riga nasce con le sue ore", async ({
+    page,
+    factory,
+    collaboratore,
+    namespace,
+  }) => {
+    const { nota } = await preparaRigaSorgente(factory, collaboratore, namespace);
+
+    await accediComeCollaboratore(page, collaboratore.utente.email);
+    await page.goto(`/attivita?mese=${MESE}`);
+    await attendiCalendarioIdratato(page);
+    await page.getByRole("button", { name: /^Copia una riga del 11 / }).click();
+    await expect(vassoio(page)).toBeVisible();
+
+    // Il giorno appena scelto ha il campo attivo con le ore copiate selezionate:
+    // scrivere un numero le sostituisce.
+    await destinazione(page, GIORNO_A).click();
+    await expect(campoOre(page, GIORNO_A)).toBeFocused();
+    await expect(campoOre(page, GIORNO_A)).toHaveValue("6");
+    await page.keyboard.type("3");
+    await expect(campoOre(page, GIORNO_A)).toHaveValue("3");
+    await expect(cella(page, GIORNO_A).getByTestId("totali-giorno")).toHaveText("3 h");
+
+    // Il giorno successivo riparte dalle ore copiate; il vassoio somma i giorni.
+    await destinazione(page, GIORNO_B).click();
+    await expect(campoOre(page, GIORNO_B)).toBeFocused();
+    await expect(campoOre(page, GIORNO_B)).toHaveValue("6");
+    await expect(destinazione(page, GIORNO_A)).toHaveAttribute("aria-pressed", "true");
+    await expect(vassoio(page).getByTestId("totale-ore-incolla")).toHaveText("9 h in tutto");
+
+    // Un valore non valido blocca la conferma e il vassoio dice quale giorno correggere.
+    await campoOre(page, GIORNO_A).fill("30");
+    const erroreOre = vassoio(page).getByTestId("errore-ore-incolla");
+    await expect(erroreOre).toContainText("Correggi le ore del 17 ");
+    await expect(erroreOre).toContainText("Il valore non può superare 24 ore");
+    await expect(campoOre(page, GIORNO_A)).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByTestId("conferma-incolla")).toBeDisabled();
+
+    // Tolto e riaggiunto, il giorno riparte dalle ore della riga copiata.
+    await togliDestinazione(page, GIORNO_A);
+    await expect(erroreOre).toHaveCount(0);
+    await destinazione(page, GIORNO_A).click();
+    await expect(campoOre(page, GIORNO_A)).toHaveValue("6");
+    await campoOre(page, GIORNO_A).fill("2,5");
+    await expect(vassoio(page).getByTestId("totale-ore-incolla")).toHaveText("8,5 h in tutto");
+    await expect(page.getByTestId("conferma-incolla")).toBeEnabled();
+
+    await page.getByTestId("conferma-incolla").click();
+    const esito = page.getByTestId("esito-incolla");
+    await expect(esito).toContainText("Riga incollata su 2 giorni");
+    await expect(esito).toContainText("8,5 h in tutto");
+
+    // Lettura dal server: ogni riga ha le ore scritte per il suo giorno e tutto
+    // il resto della riga copiata.
+    await apriGiorno(page, GIORNO_A);
+    const copiaRitoccata = rigaConNota(page, nota);
+    await expect(copiaRitoccata).toHaveCount(1);
+    await expect(copiaRitoccata).toContainText("2,5 h");
+    await expect(copiaRitoccata.getByText("Non fatturabile", { exact: true })).toBeVisible();
+    await expect(copiaRitoccata).toContainText(ETICHETTA_RIMBORSO);
+
+    await apriGiorno(page, GIORNO_B);
+    await expect(rigaConNota(page, nota)).toContainText("6 h");
+    await apriGiorno(page, GIORNO_ORIGINE);
+    await expect(rigaConNota(page, nota)).toContainText("6 h");
   });
 
   test("se l'abilitazione viene meno dopo la copia la conferma è rifiutata nel vassoio, la selezione resta e nessuna riga è creata", async ({
@@ -389,8 +478,8 @@ test.describe("Copia e incolla di una riga sul calendario", () => {
     await apriGiorno(page, GIORNO_ORIGINE);
     await rigaConNota(page, nota).getByRole("button", { name: "Copia su altri giorni" }).click();
     await attendiCalendarioIdratato(page);
-    await cella(page, GIORNO_A).click();
-    await expect(cella(page, GIORNO_A)).toHaveAttribute("aria-pressed", "true");
+    await destinazione(page, GIORNO_A).click();
+    await expect(destinazione(page, GIORNO_A)).toHaveAttribute("aria-pressed", "true");
 
     // L'abilitazione del test viene revocata mentre la riga è negli appunti.
     await e2ePrisma.query(`DELETE FROM "AbilitazioneOfferta" WHERE id = $1`, [abilitazioneId]);
@@ -401,7 +490,7 @@ test.describe("Copia e incolla di una riga sul calendario", () => {
     await expect(errore).toContainText("nessuna riga è stata creata");
     await expect(errore).toContainText("non è più abilitata");
     await expect(vassoio(page)).toBeVisible();
-    await expect(cella(page, GIORNO_A)).toHaveAttribute("aria-pressed", "true");
+    await expect(destinazione(page, GIORNO_A)).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("esito-incolla")).toHaveCount(0);
 
     await apriGiorno(page, GIORNO_A);
@@ -421,8 +510,8 @@ test.describe("Copia e incolla di una riga sul calendario", () => {
     await attendiCalendarioIdratato(page);
 
     await page.getByRole("button", { name: /^Copia una riga del 11 / }).click();
-    await cella(page, GIORNO_A).click();
-    await cella(page, GIORNO_B).click();
+    await destinazione(page, GIORNO_A).click();
+    await destinazione(page, GIORNO_B).click();
     await page.getByTestId("conferma-incolla").click();
 
     const esito = page.getByTestId("esito-incolla");
@@ -471,7 +560,7 @@ test.describe("Copia e incolla di una riga sul calendario", () => {
 
     await page.getByRole("button", { name: /^Copia una riga del 11 / }).click();
     await expect(vassoio(page)).toBeVisible();
-    await cella(page, GIORNO_A).click();
+    await destinazione(page, GIORNO_A).click();
     await page.getByTestId("conferma-incolla").click();
     await expect(page.getByTestId("esito-incolla")).toContainText("Riga incollata su 1 giorno");
 

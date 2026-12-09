@@ -77,17 +77,33 @@ function campoOre(page: Page, titolo: string) {
 	return proposta(page, titolo).getByRole("textbox", { name: /^Ore da registrare per / });
 }
 
+/** Sezione delle proposte: un avviso in evidenza solo quando ce ne sono. */
+function sezioneProposte(page: Page) {
+	return page.getByRole("region", { name: /propost[ae] dal calendario$/i });
+}
+
+/** Titolo dell'avviso, con il numero delle proposte ancora da gestire. */
+function titoloProposte(page: Page, numero: number) {
+	return page.getByRole("heading", {
+		name: numero === 1 ? "1 proposta dal calendario" : `${numero} proposte dal calendario`,
+		exact: true,
+	});
+}
+
 function pulsantePannelloProposte(page: Page) {
-	return page.getByRole("button", { name: /^Proposte dal calendario/ });
+	return page.getByRole("button", { name: /^(Mostra|Nascondi) proposte$/ });
 }
 
 /** Apre il pannello delle proposte, chiuso all'apertura della giornata. */
 async function apriProposte(page: Page, numeroAtteso: number): Promise<void> {
+	await expect(titoloProposte(page, numeroAtteso)).toBeVisible();
+	await expect(sezioneProposte(page)).toHaveAttribute("data-in-evidenza", "true");
 	const pulsante = pulsantePannelloProposte(page);
-	await expect(pulsante).toHaveAccessibleName(`Proposte dal calendario · ${numeroAtteso} da proporre`);
+	await expect(pulsante).toHaveAccessibleName("Mostra proposte");
 	await expect(pulsante).toHaveAttribute("aria-expanded", "false");
 	await pulsante.click();
 	await expect(pulsante).toHaveAttribute("aria-expanded", "true");
+	await expect(pulsante).toHaveAccessibleName("Nascondi proposte");
 }
 
 /** Riquadro del connettore Google Calendar nella sezione Connettori delle Impostazioni. */
@@ -326,7 +342,6 @@ test.describe("US-002/US-003 Proposte dagli impegni del calendario", () => {
 		await accediComeCollaboratore(page, collaboratore.utente.email);
 		await page.goto(`/attivita/${data}?mese=${MESE}`);
 
-		await expect(page.getByRole("heading", { name: "Proposte dal calendario" })).toBeVisible();
 		await apriProposte(page, 3);
 		await expect(page.getByTestId("proposta-calendario")).toHaveCount(3);
 		await expect(page.getByText("Ferie")).toHaveCount(0);
@@ -360,7 +375,7 @@ test.describe("US-002/US-003 Proposte dagli impegni del calendario", () => {
 		await page.goto(`/attivita/${data}?mese=${MESE}`);
 
 		await expect(page.getByRole("heading", { name: "Nuova riga attività" })).toBeVisible();
-		await expect(page.getByRole("heading", { name: "Proposte dal calendario" })).toHaveCount(0);
+		await expect(sezioneProposte(page)).toHaveCount(0);
 	});
 
 	test("un calendario illeggibile mostra l'avviso e lascia disponibile l'inserimento manuale", async ({
@@ -440,6 +455,9 @@ test.describe("US-004 Conferma, modifica o rifiuto delle proposte", () => {
 		await proposta(page, "Allineamento interno").getByRole("button", { name: "Rifiuta" }).click();
 		await expect(proposta(page, "Allineamento interno")).toHaveCount(0);
 		await expect(page.getByText("Nessun impegno da proporre per questa giornata.")).toBeVisible();
+		// Senza proposte la sezione torna discreta: nessun avviso, nessun pulsante.
+		await expect(sezioneProposte(page)).toHaveAttribute("data-in-evidenza", "false");
+		await expect(pulsantePannelloProposte(page)).toHaveCount(0);
 
 		// L'inserimento manuale resta disponibile accanto alle proposte.
 		const notaManuale = `Riga manuale ${codice}`;
@@ -490,12 +508,16 @@ test.describe("Incremento: suggerimenti a confidenza alta e pannello chiuso", ()
 
 		await accediComeCollaboratore(page, collaboratore.utente.email);
 		await page.goto(`/attivita/${data}?mese=${MESE}`);
+		// L'avviso dice quante proposte hanno già cliente e offerta.
+		await expect(page.getByTestId("sintesi-proposte")).toHaveText(
+			"1 con cliente e offerta suggeriti dall'AI",
+		);
 		await apriProposte(page, 2);
 
 		const sync = proposta(page, "Sync settimanale");
 		await expect(sync).toContainText(pippo.cliente.ragioneSociale);
 		await expect(sync).toContainText(labelOffertaTest(pippo));
-		await expect(sync).toContainText("Suggerito dall'AI");
+		await expect(sync.getByTestId("badge-suggerito-ai")).toHaveText("Suggerito dall'AI");
 		await expect(sync.getByRole("button", { name: "Conferma" })).toBeVisible();
 
 		const ambiguo = proposta(page, "Lavoro su");
@@ -524,7 +546,9 @@ test.describe("Incremento: suggerimenti a confidenza alta e pannello chiuso", ()
 		await page.goto(`/attivita/${data}?mese=${MESE}`);
 
 		const pulsante = pulsantePannelloProposte(page);
-		await expect(pulsante).toHaveAccessibleName("Proposte dal calendario · 3 da proporre");
+		await expect(titoloProposte(page, 3)).toBeVisible();
+		await expect(page.getByTestId("sintesi-proposte")).toHaveText("Cliente e offerta da scegliere");
+		await expect(pulsante).toHaveAccessibleName("Mostra proposte");
 		await expect(pulsante).toHaveAttribute("aria-expanded", "false");
 		await expect(page.getByTestId("proposta-calendario").first()).toBeHidden();
 
@@ -535,7 +559,7 @@ test.describe("Incremento: suggerimenti a confidenza alta e pannello chiuso", ()
 		await expect(proposta(page, "Riunione uno")).toBeVisible();
 
 		await proposta(page, "Riunione uno").getByRole("button", { name: "Rifiuta" }).click();
-		await expect(pulsante).toHaveAccessibleName("Proposte dal calendario · 2 da proporre");
+		await expect(titoloProposte(page, 2)).toBeVisible();
 
 		await pulsante.focus();
 		await page.keyboard.press("Space");

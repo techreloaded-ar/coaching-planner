@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import type { RigaAttivitaClient } from "@/lib/attivita-contract";
+import { oreDeiGiorniScelti } from "@/lib/copia-riga";
 
 /**
  * Appunti del copia e incolla di una riga attività.
@@ -21,6 +22,11 @@ export interface AppuntiRiga {
   giornoOrigine: string;
   /** Destinazioni scelte, YYYY-MM-DD in ordine crescente. */
   giorniScelti: string[];
+  /**
+   * Testo del campo ore dei giorni ritoccati. Un giorno scelto e assente qui
+   * riceve le ore della riga copiata.
+   */
+  oreScritte: Record<string, string>;
 }
 
 export interface EsitoIncolla {
@@ -29,6 +35,8 @@ export interface EsitoIncolla {
   giorni: string[];
   /** Righe create dall'incolla: è ciò che «Annulla copia» rimuove. */
   righeIds: string[];
+  /** Totale delle ore incollate, quando almeno un giorno differisce dalla riga copiata. */
+  oreTotali: number | null;
   /** `annullata` dopo «Annulla copia», con il numero di righe rimosse. */
   stato: "incollata" | "annullata";
   righeEliminate?: number;
@@ -39,12 +47,14 @@ export interface ApiAppuntiRiga {
   esito: EsitoIncolla | null;
   /** Mette la riga negli appunti e apre la modalità incolla. */
   copia(riga: RigaAttivitaClient): void;
-  /** Sostituisce le destinazioni scelte. */
+  /** Sostituisce le destinazioni scelte; le ore scritte dei giorni tolti si perdono. */
   impostaGiorni(giorni: string[]): void;
+  /** Registra il testo scritto nel campo ore di un giorno scelto. */
+  impostaOre(giorno: string, testo: string): void;
   /** Esce dalla modalità incolla senza scrivere nulla. */
   annulla(): void;
   /** Chiude la modalità incolla dopo una conferma riuscita e ne registra l'esito. */
-  incollata(giorni: string[], righeIds: string[]): void;
+  incollata(giorni: string[], righeIds: string[], oreTotali: number | null): void;
   /** Registra che le righe dell'ultimo incolla sono state rimosse. */
   annullata(righeEliminate: number): void;
   /** Chiude il messaggio d'esito. */
@@ -63,13 +73,29 @@ export function AppuntiRigaProvider({ children }: { children: ReactNode }) {
       esito,
       copia: (riga) => {
         setEsito(null);
-        setAppunti({ riga, giornoOrigine: riga.data, giorniScelti: [] });
+        setAppunti({ riga, giornoOrigine: riga.data, giorniScelti: [], oreScritte: {} });
       },
       impostaGiorni: (giorni) =>
-        setAppunti((correnti) => (correnti ? { ...correnti, giorniScelti: giorni } : correnti)),
+        setAppunti((correnti) =>
+          correnti
+            ? {
+                ...correnti,
+                giorniScelti: giorni,
+                oreScritte: oreDeiGiorniScelti(correnti.oreScritte, giorni),
+              }
+            : correnti
+        ),
+      impostaOre: (giorno, testo) =>
+        setAppunti((correnti) =>
+          correnti && correnti.giorniScelti.includes(giorno)
+            ? { ...correnti, oreScritte: { ...correnti.oreScritte, [giorno]: testo } }
+            : correnti
+        ),
       annulla: () => setAppunti(null),
-      incollata: (giorni, righeIds) => {
-        if (appunti) setEsito({ riga: appunti.riga, giorni, righeIds, stato: "incollata" });
+      incollata: (giorni, righeIds, oreTotali) => {
+        if (appunti) {
+          setEsito({ riga: appunti.riga, giorni, righeIds, oreTotali, stato: "incollata" });
+        }
         setAppunti(null);
       },
       annullata: (righeEliminate) =>
