@@ -68,8 +68,18 @@ async function collegaCalendarioSimulato(
 	expect(risposta.ok()).toBe(true);
 }
 
+/**
+ * Proposta di un impegno. Il titolo è il valore del campo descrizione, non un
+ * testo: la proposta si riconosce dal nome accessibile, che resta quello
+ * dell'impegno anche dopo aver riscritto la descrizione.
+ */
 function proposta(page: Page, titolo: string) {
-	return page.getByTestId("proposta-calendario").filter({ hasText: titolo });
+	return page.getByRole("listitem", { name: `Proposta ${titolo}`, includeHidden: true });
+}
+
+/** Campo della descrizione di una proposta, precompilato con il titolo dell'impegno. */
+function campoDescrizione(page: Page, titolo: string) {
+	return proposta(page, titolo).getByRole("textbox", { name: /^Descrizione dell'attività per / });
 }
 
 /** Campo delle ore di una proposta confermabile. */
@@ -356,7 +366,7 @@ test.describe("US-002/US-003 Proposte dagli impegni del calendario", () => {
 		await expect(riunione).toContainText(labelOffertaTest(abilitata));
 
 		const workshop = proposta(page, "Workshop interno");
-		await expect(workshop).toContainText("3 h");
+		await expect(campoOre(page, "Workshop interno")).toHaveValue("3");
 		await expect(workshop).toContainText("Cliente e offerta da scegliere");
 
 		// Un'offerta non abilitata per il collaboratore non è mai proposta.
@@ -480,6 +490,73 @@ test.describe("US-004 Conferma, modifica o rifiuto delle proposte", () => {
 	});
 });
 
+test.describe("Proposte conservate dopo una scrittura", () => {
+	test("dopo un cambio giorno, «Aggiungi riga» lascia il pannello aperto e non rilegge il calendario", async ({
+		page,
+		factory,
+	}) => {
+		const giornoDiPartenza = dataNelMese(MESE, 24);
+		const data = dataNelMese(MESE, 25);
+		const collaboratore = await factory.createCollaboratore();
+		const clienteConOfferta = await factory.createClienteConOfferta();
+		await factory.createAbilitazioneOfferta({
+			collaboratore,
+			offerta: clienteConOfferta.offerta,
+		});
+		const codice = clienteConOfferta.offerta.codice;
+
+		await collegaCalendarioSimulato(page, collaboratore.utente.email, {
+			eventi: [
+				eventoDelGiorno(data, "ev-kickoff", `Kickoff ${codice}`, "07:00", 60),
+				eventoDelGiorno(data, "ev-workshop", `Workshop ${codice}`, "09:00", 180),
+				eventoDelGiorno(data, "ev-allineamento", "Allineamento interno", "11:00", 60),
+			],
+		});
+
+		// Ogni lettura delle proposte del giorno costa una richiesta a Jev per impegno.
+		let lettureDelGiorno = 0;
+		page.on("request", (richiesta) => {
+			if (richiesta.url().includes(`/api/attivita/proposte-calendario?data=${data}`)) {
+				lettureDelGiorno += 1;
+			}
+		});
+
+		await accediComeCollaboratore(page, collaboratore.utente.email);
+		await page.goto(`/attivita/${giornoDiPartenza}?mese=${MESE}`);
+		await expect(page.getByText("Nessun impegno da proporre per questa giornata.")).toBeVisible();
+
+		// Cambio giorno dalla freccia: è il caso in cui la prima scrittura rimonta la giornata.
+		await page.getByRole("button", { name: "Giorno successivo" }).click();
+		await expect(page).toHaveURL(new RegExp(`/attivita/${data}`));
+		await apriProposte(page, 3);
+
+		await proposta(page, "Workshop").getByRole("button", { name: "Modifica" }).click();
+		await attendiOfferteCaricate(page.locator("#offerta"));
+		await page.getByRole("button", { name: "Aggiungi riga" }).click();
+		await expect(
+			page.getByTestId("activity-row").filter({ hasText: `Workshop ${codice}` }),
+		).toBeVisible();
+		await attendiRigheConfermate(page);
+
+		// Il pannello resta aperto sulle proposte rimaste, senza una nuova lettura.
+		await expect(titoloProposte(page, 2)).toBeVisible();
+		await expect(pulsantePannelloProposte(page)).toHaveAttribute("aria-expanded", "true");
+		await expect(proposta(page, "Kickoff")).toBeVisible();
+		await expect(proposta(page, "Workshop")).toHaveCount(0);
+		expect(lettureDelGiorno).toBe(1);
+
+		// «Conferma» passa dalla stessa scrittura: stesso esito.
+		await proposta(page, "Kickoff").getByRole("button", { name: "Conferma" }).click();
+		await expect(
+			page.getByTestId("activity-row").filter({ hasText: `Kickoff ${codice}` }),
+		).toBeVisible();
+		await expect(titoloProposte(page, 1)).toBeVisible();
+		await expect(pulsantePannelloProposte(page)).toHaveAttribute("aria-expanded", "true");
+		await expect(proposta(page, "Allineamento interno")).toBeVisible();
+		expect(lettureDelGiorno).toBe(1);
+	});
+});
+
 test.describe("Incremento: suggerimenti a confidenza alta e pannello chiuso", () => {
 	test("suggerisce cliente e offerta dai domini dei partecipanti solo a confidenza alta", async ({
 		page,
@@ -508,23 +585,28 @@ test.describe("Incremento: suggerimenti a confidenza alta e pannello chiuso", ()
 
 		await accediComeCollaboratore(page, collaboratore.utente.email);
 		await page.goto(`/attivita/${data}?mese=${MESE}`);
-		// L'avviso dice quante proposte hanno già cliente e offerta.
+		// L'avviso dice quante proposte sono pronte e quante da completare.
 		await expect(page.getByTestId("sintesi-proposte")).toHaveText(
-			"1 con cliente e offerta suggeriti dall'AI",
+			"1 pronta da confermare · 1 da completare",
 		);
 		await apriProposte(page, 2);
 
 		const sync = proposta(page, "Sync settimanale");
 		await expect(sync).toContainText(pippo.cliente.ragioneSociale);
 		await expect(sync).toContainText(labelOffertaTest(pippo));
-		await expect(sync.getByTestId("badge-suggerito-ai")).toHaveText("Suggerito dall'AI");
+		// Niente chip: un segno accanto all'orario distingue le proposte pronte.
+		const segnoRiconosciuta = { name: "Cliente e offerta riconosciuti dall'AI" };
+		await expect(sync).toHaveAttribute("data-pronta", "true");
+		await expect(sync.getByRole("img", segnoRiconosciuta)).toBeVisible();
+		await expect(sync).not.toContainText("Suggerito dall'AI");
 		await expect(sync.getByRole("button", { name: "Conferma" })).toBeVisible();
 
 		const ambiguo = proposta(page, "Lavoro su");
 		await expect(ambiguo).toContainText("Cliente e offerta da scegliere");
-		await expect(ambiguo).not.toContainText("Suggerito dall'AI");
+		await expect(ambiguo).toHaveAttribute("data-pronta", "false");
+		await expect(ambiguo.getByRole("img", segnoRiconosciuta)).toHaveCount(0);
 		await expect(ambiguo.getByRole("button", { name: "Conferma" })).toHaveCount(0);
-		await expect(ambiguo.getByRole("button", { name: "Modifica" })).toBeVisible();
+		await expect(ambiguo.getByRole("button", { name: "Scegli cliente e offerta" })).toBeVisible();
 		await expect(ambiguo.getByRole("button", { name: "Rifiuta" })).toBeVisible();
 	});
 
@@ -547,7 +629,7 @@ test.describe("Incremento: suggerimenti a confidenza alta e pannello chiuso", ()
 
 		const pulsante = pulsantePannelloProposte(page);
 		await expect(titoloProposte(page, 3)).toBeVisible();
-		await expect(page.getByTestId("sintesi-proposte")).toHaveText("Cliente e offerta da scegliere");
+		await expect(page.getByTestId("sintesi-proposte")).toHaveText("3 da completare");
 		await expect(pulsante).toHaveAccessibleName("Mostra proposte");
 		await expect(pulsante).toHaveAttribute("aria-expanded", "false");
 		await expect(page.getByTestId("proposta-calendario").first()).toBeHidden();
@@ -568,8 +650,8 @@ test.describe("Incremento: suggerimenti a confidenza alta e pannello chiuso", ()
 	});
 });
 
-test.describe("Incremento: ore della proposta modificabili prima della conferma", () => {
-	test("le ore ritoccate nella proposta diventano la riga confermata o precompilano il form", async ({
+test.describe("Incremento: ore e descrizione della proposta modificabili prima della conferma", () => {
+	test("ore e descrizione ritoccate nella proposta diventano la riga confermata o precompilano il form", async ({
 		page,
 		factory,
 	}) => {
@@ -595,10 +677,11 @@ test.describe("Incremento: ore della proposta modificabili prima della conferma"
 		await apriProposte(page, 3);
 		const righe = page.getByTestId("activity-row");
 
-		// Senza cliente e offerta le ore restano testo e non c'è nulla da confermare.
+		// Senza cliente e offerta non c'è nulla da confermare, ma ore e descrizione si ritoccano lo stesso.
 		const interno = proposta(page, "Allineamento interno");
-		await expect(interno).toContainText("0,5 h");
-		await expect(interno.getByRole("textbox")).toHaveCount(0);
+		await expect(campoOre(page, "Allineamento interno")).toHaveValue("0,5");
+		await expect(campoDescrizione(page, "Allineamento interno")).toHaveValue("Allineamento interno");
+		await expect(interno.getByRole("button", { name: "Conferma" })).toHaveCount(0);
 
 		// Il campo parte dalle ore del calendario, senza la nota della durata originale.
 		const coaching = proposta(page, "Coaching");
@@ -611,22 +694,34 @@ test.describe("Incremento: ore della proposta modificabili prima della conferma"
 		await expect(coaching.getByText("Inserisci un numero maggiore di zero")).toBeVisible();
 		await expect(coaching.getByRole("button", { name: "Conferma" })).toBeDisabled();
 
-		// Ore ritoccate: resta visibile la durata del calendario e la riga nasce con il nuovo valore.
+		// Ore e descrizione ritoccate: resta visibile la durata del calendario e la
+		// riga nasce con i valori scritti.
+		const descrizioneCoaching = `Coaching con il team ${codice}`;
+		await expect(campoDescrizione(page, "Coaching")).toHaveValue(`Coaching ${codice}`);
 		await campoOre(page, "Coaching").fill("1,25");
+		await campoDescrizione(page, "Coaching").fill(descrizioneCoaching);
 		await expect(coaching.getByText("calendario: 1 h")).toBeVisible();
 		await coaching.getByRole("button", { name: "Conferma" }).click();
-		await expect(righe.filter({ hasText: `Coaching ${codice}` })).toContainText("1,25 h");
+		await expect(righe.filter({ hasText: descrizioneCoaching })).toContainText("1,25 h");
 		await expect(proposta(page, "Coaching")).toHaveCount(0);
 
-		// «Modifica» porta nel form le ore già ritoccate.
+		// «Modifica» porta nel form le ore e la descrizione già ritoccate.
+		const descrizioneRetro = `Retrospettiva ${codice}`;
 		await campoOre(page, "Retro").fill("1.5");
+		await campoDescrizione(page, "Retro").fill(descrizioneRetro);
 		await proposta(page, "Retro").getByRole("button", { name: "Modifica" }).click();
 		await expect(
 			page.getByRole("heading", { name: "Nuova riga dalla proposta del calendario" }),
 		).toBeVisible();
 		await expect(page.locator("#ore")).toHaveValue("1,5");
+		await expect(page.locator("#nota")).toHaveValue(descrizioneRetro);
+
+		// «Annulla» rimette la proposta nell'elenco con i ritocchi fatti.
+		await page.getByRole("button", { name: "Annulla" }).click();
+		await expect(campoDescrizione(page, "Retro")).toHaveValue(descrizioneRetro);
+		await expect(campoOre(page, "Retro")).toHaveValue("1.5");
 
 		await page.reload();
-		await expect(righe.filter({ hasText: `Coaching ${codice}` })).toContainText("1,25 h");
+		await expect(righe.filter({ hasText: descrizioneCoaching })).toContainText("1,25 h");
 	});
 });

@@ -1,18 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { creaRiga } from "@/lib/actions/righe-attivita";
 import { rifiutaPropostaCalendario } from "@/lib/actions/calendario-google";
 import { PulsanteAttesa } from "@/components";
 import { CATEGORIA_ATTIVITA_PREDEFINITA } from "@/domain/types";
 import { validaOre } from "@/domain/consuntivi";
-import type {
-  PropostaCalendarioClient,
-  ProposteCalendarioGiornata,
-} from "@/lib/attivita-contract";
+import type { PropostaCalendarioClient } from "@/lib/attivita-contract";
 import { formattaNumeroOre, formattaOre } from "@/lib/formattazione";
-
-type StatoProposte = ProposteCalendarioGiornata["stato"] | "CARICAMENTO";
+import type { LetturaProposteCalendario } from "../proposte-calendario-del-giorno";
 
 /** Scintilla: segnala un suggerimento arrivato dall'AI. */
 function IconaSuggerimento({ className }: { className?: string }) {
@@ -24,54 +20,12 @@ function IconaSuggerimento({ className }: { className?: string }) {
   );
 }
 
-/**
- * Proposte dal calendario della giornata, lette una volta al montaggio.
- *
- * Il dettaglio giornata è rimontato a ogni cambio giorno, quindi ogni apertura
- * di una giornata produce una sola lettura (e al più una richiesta a Jev per impegno).
- * Senza calendario collegato non parte alcuna richiesta.
- */
-export function useProposteCalendario(data: string, calendarioCollegato: boolean) {
-  const [stato, setStato] = useState<StatoProposte>(
-    calendarioCollegato ? "CARICAMENTO" : "NON_COLLEGATO"
-  );
-  const [proposte, setProposte] = useState<PropostaCalendarioClient[]>([]);
-
-  useEffect(() => {
-    if (!calendarioCollegato) return;
-    const controller = new AbortController();
-
-    fetch(`/api/attivita/proposte-calendario?data=${encodeURIComponent(data)}`, {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-      signal: controller.signal,
-    })
-      .then(async (risposta) => {
-        if (!risposta.ok) throw new Error(`HTTP ${risposta.status}`);
-        const dati = (await risposta.json()) as ProposteCalendarioGiornata;
-        setProposte(dati.proposte);
-        setStato(dati.stato);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setStato("ERRORE");
-      });
-
-    return () => controller.abort();
-  }, [data, calendarioCollegato]);
-
-  const rimuovi = useCallback((eventoId: string) => {
-    setProposte((correnti) => correnti.filter((p) => p.eventoId !== eventoId));
-  }, []);
-
-  return { stato, proposte, rimuovi };
-}
-
 interface SezioneProposteCalendarioProps {
   data: string;
-  stato: StatoProposte;
-  proposte: PropostaCalendarioClient[];
-  /** Rimuove una proposta gestita dall'elenco mostrato */
-  onPropostaGestita: (eventoId: string) => void;
+  /** Proposte del giorno, con pannello e ritocchi conservati nel layout */
+  lettura: LetturaProposteCalendario;
+  /** Proposta aperta nel form riga: non compare nell'elenco */
+  eventoNelForm: string | null;
   /** Una proposta confermata è diventata riga: la giornata va riletta */
   onRigaCreata: () => void;
   /** Apre il form riga precompilato con i dati della proposta */
@@ -83,32 +37,40 @@ interface SezioneProposteCalendarioProps {
  * confermare (se associato a cliente e offerta), modificare nel form riga o
  * rifiutare. L'inserimento manuale resta disponibile accanto.
  *
- * Le ore di una proposta confermabile sono un campo: si possono ritoccare
- * (es. 1 → 1,25) e «Conferma» crea la riga con il valore scritto.
+ * Descrizione e ore di ogni proposta sono campi: si ritoccano sul posto
+ * (es. 1 → 1,25), «Conferma» crea la riga con i valori scritti e il form riga
+ * li riceve già ritoccati.
  *
- * Con proposte la sezione è un avviso in evidenza: dice quante sono e quante
- * hanno cliente e offerta suggeriti dall'AI, e le apre con «Mostra proposte».
- * L'elenco parte chiuso, così il form resta dov'è. Lettura in corso, errore e
- * assenza di proposte restano una striscia discreta, sempre visibile.
+ * Con proposte la sezione è un avviso in evidenza: dice quante sono pronte da
+ * confermare e quante da completare, e le apre con «Mostra proposte». L'elenco
+ * parte chiuso e, aperto, scorre entro un'altezza massima: così il form resta
+ * dov'è. Un segno accanto all'orario distingue le proposte con cliente e
+ * offerta riconosciuti dall'AI (pieno) da quelle da completare (tratteggiato).
+ * Lettura in corso, errore e assenza di proposte restano una striscia discreta.
  */
 export function SezioneProposteCalendario({
   data,
-  stato,
-  proposte,
-  onPropostaGestita,
+  lettura,
+  eventoNelForm,
   onRigaCreata,
   onModifica,
 }: SezioneProposteCalendarioProps) {
+  const { stato, ritocchi, pannelloAperto: aperto } = lettura;
+  const onPropostaGestita = lettura.rimuovi;
+  const proposte = lettura.proposte.filter((p) => p.eventoId !== eventoNelForm);
   const [inAttesaId, setInAttesaId] = useState<string | null>(null);
-  const [aperto, setAperto] = useState(false);
   const [errori, setErrori] = useState<Record<string, string>>({});
-  // Testo del campo ore per evento; assente finché non lo si tocca.
-  const [oreScritte, setOreScritte] = useState<Record<string, string>>({});
 
   const validaOreProposta = useCallback(
     (proposta: PropostaCalendarioClient) =>
-      validaOre(oreScritte[proposta.eventoId] ?? formattaNumeroOre(proposta.ore)),
-    [oreScritte]
+      validaOre(ritocchi[proposta.eventoId]?.ore ?? formattaNumeroOre(proposta.ore)),
+    [ritocchi]
+  );
+  // Il titolo dell'evento è la descrizione proposta, finché non la si riscrive.
+  const descrizioneProposta = useCallback(
+    (proposta: PropostaCalendarioClient) =>
+      ritocchi[proposta.eventoId]?.descrizione ?? proposta.titolo,
+    [ritocchi]
   );
 
   const impostaErrore = useCallback((eventoId: string, errore: string | null) => {
@@ -129,7 +91,7 @@ export function SezioneProposteCalendario({
       fd.append("offertaId", proposta.offerta.id);
       fd.append("ore", ore.valore.toString());
       fd.append("data", data);
-      fd.append("nota", proposta.titolo);
+      fd.append("nota", descrizioneProposta(proposta).trim());
       fd.append("categoria", CATEGORIA_ATTIVITA_PREDEFINITA);
       fd.append("voceRimborsoTrasfertaId", "");
       fd.append("eventoCalendarioId", proposta.eventoId);
@@ -150,7 +112,7 @@ export function SezioneProposteCalendario({
         setInAttesaId(null);
       }
     },
-    [data, impostaErrore, onPropostaGestita, onRigaCreata, validaOreProposta]
+    [data, descrizioneProposta, impostaErrore, onPropostaGestita, onRigaCreata, validaOreProposta]
   );
 
   const rifiuta = useCallback(
@@ -181,8 +143,23 @@ export function SezioneProposteCalendario({
   const classePulsante =
     "inline-flex h-10 items-center rounded-lg border border-zinc-200 bg-white px-3 text-sm font-medium text-testo-secondario transition-colors hover:bg-zinc-50 hover:text-testo-principale focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 sm:h-8 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800";
 
-  // Quante proposte arrivano già con cliente e offerta suggeriti dall'AI.
-  const suggerite = proposte.filter((p) => p.cliente !== null && p.offerta !== null).length;
+  const classePulsantePrincipale =
+    "inline-flex h-10 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-sm font-medium text-white transition-colors hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 sm:h-8 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white";
+
+  // Pronte: cliente e offerta riconosciuti dall'AI, basta confermare.
+  const pronte = proposte.filter((p) => p.cliente !== null && p.offerta !== null).length;
+  const daCompletare = proposte.length - pronte;
+  const sintesi = [
+    pronte > 0 && `${pronte} ${pronte === 1 ? "pronta" : "pronte"} da confermare`,
+    daCompletare > 0 && `${daCompletare} da completare`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const classeCampo = (valido: boolean) =>
+    valido
+      ? "border-zinc-200 focus:border-rose-500 focus:ring-rose-500 dark:border-zinc-700"
+      : "border-red-300 focus:border-red-500 focus:ring-red-500 dark:border-red-500/50";
 
   return (
     <section
@@ -215,9 +192,7 @@ export function SezioneProposteCalendario({
                 : `${proposte.length} proposte dal calendario`}
             </h2>
             <p data-testid="sintesi-proposte" className="text-[13px] text-testo-secondario">
-              {suggerite > 0
-                ? `${suggerite} con cliente e offerta suggeriti dall'AI`
-                : "Cliente e offerta da scegliere"}
+              {sintesi}
             </p>
           </div>
           {/* Pattern disclosure: il pulsante apre e chiude l'elenco, che parte chiuso. */}
@@ -225,7 +200,7 @@ export function SezioneProposteCalendario({
             type="button"
             aria-expanded={aperto}
             aria-controls="elenco-proposte-calendario"
-            onClick={() => setAperto((corrente) => !corrente)}
+            onClick={() => lettura.impostaPannelloAperto(!aperto)}
             className="inline-flex h-10 flex-none cursor-pointer items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 text-sm font-semibold text-white transition-colors hover:bg-rose-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 sm:h-9 dark:bg-rose-500 dark:hover:bg-rose-400"
           >
             {aperto ? "Nascondi proposte" : "Mostra proposte"}
@@ -279,93 +254,94 @@ export function SezioneProposteCalendario({
       )}
 
       {conProposte && (
+        // Altezza massima: l'elenco scorre dentro il pannello fino ai suoi bordi,
+        // e la sfumatura in fondo dice che c'è altro da scorrere.
         <ul
           id="elenco-proposte-calendario"
           hidden={!aperto}
-          className="mt-3 divide-y divide-rose-200 border-t border-rose-200 dark:divide-rose-500/20 dark:border-rose-500/30"
+          className="-mx-4 mt-3 max-h-[min(25.5rem,58vh)] divide-y divide-rose-200 overflow-y-auto overscroll-contain border-t border-rose-200 px-4 pb-5 [mask-image:linear-gradient(to_bottom,black_calc(100%-1.25rem),transparent)] sm:-mx-5 sm:px-5 dark:divide-rose-500/20 dark:border-rose-500/30"
         >
           {proposte.map((proposta) => {
             const associata = proposta.cliente !== null && proposta.offerta !== null;
             const inAttesa = inAttesaId === proposta.eventoId;
             const ore = validaOreProposta(proposta);
+            const descrizione = descrizioneProposta(proposta);
             const idCampoOre = `ore-proposta-${proposta.eventoId}`;
             return (
               <li
                 key={proposta.eventoId}
                 data-testid="proposta-calendario"
+                data-pronta={associata ? "true" : "false"}
                 aria-label={`Proposta ${proposta.titolo}`}
                 className="py-3"
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs tabular-nums text-testo-metadati">
-                      {proposta.inizio}–{proposta.fine}
-                    </div>
-                    <div className="mt-0.5 text-sm font-medium text-testo-principale">
-                      {proposta.titolo}
-                    </div>
-                    <div className="mt-0.5 text-[13px] text-testo-secondario [overflow-wrap:anywhere]">
-                      {associata ? (
-                        <>
-                          {proposta.cliente!.ragioneSociale}
-                          {" · "}
-                          {[proposta.offerta!.codice, proposta.offerta!.descrizione].filter(Boolean).join(" — ")}
-                          {/* Cliente e offerta arrivano solo da Jev sopra la soglia di confidenza. */}{" "}
-                          <span
-                            data-testid="badge-suggerito-ai"
-                            className="ml-1 inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-rose-200 bg-white px-2 align-[1px] text-xs font-semibold text-rose-700 dark:border-rose-500/40 dark:bg-zinc-900 dark:text-rose-300"
-                          >
-                            <IconaSuggerimento className="h-[11px] w-[11px]" />
-                            Suggerito dall&apos;AI
-                          </span>
-                        </>
-                      ) : (
-                        <span className="text-amber-800 dark:text-amber-300">
-                          Cliente e offerta da scegliere
-                        </span>
-                      )}
-                    </div>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-1.5 text-xs tabular-nums text-testo-metadati">
+                    {/* Pieno: pronta da confermare. Tratteggiato: da completare. */}
+                    {associata ? (
+                      <span
+                        role="img"
+                        aria-label="Cliente e offerta riconosciuti dall'AI"
+                        title="Cliente e offerta riconosciuti dall'AI"
+                        className="h-2 w-2 flex-none rounded-full bg-rose-600 dark:bg-rose-400"
+                      />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="h-[9px] w-[9px] flex-none rounded-full border-[1.5px] border-dashed border-amber-600 dark:border-amber-400"
+                      />
+                    )}
+                    {proposta.inizio}–{proposta.fine}
                   </div>
+                  <div className="flex flex-none items-center gap-1.5">
+                    {/* La durata del calendario resta visibile quando le ore sono state ritoccate. */}
+                    {ore.valore !== proposta.ore && (
+                      <span className="whitespace-nowrap text-xs text-testo-metadati">
+                        calendario: {formattaOre(proposta.ore)}
+                      </span>
+                    )}
+                    <input
+                      id={idCampoOre}
+                      type="text"
+                      inputMode="decimal"
+                      aria-label={`Ore da registrare per ${proposta.titolo}`}
+                      value={ritocchi[proposta.eventoId]?.ore ?? formattaNumeroOre(proposta.ore)}
+                      onChange={(e) => lettura.ritocca(proposta.eventoId, "ore", e.target.value)}
+                      aria-invalid={ore.valido ? undefined : true}
+                      aria-describedby={ore.valido ? undefined : `${idCampoOre}-errore`}
+                      className={`h-10 w-16 rounded-lg border bg-white px-2 text-right text-[15px] font-medium tabular-nums text-testo-principale focus:outline-none focus:ring-1 sm:h-8 dark:bg-zinc-900 ${classeCampo(ore.valido)}`}
+                    />
+                    <span aria-hidden="true" className="text-[13px] text-testo-secondario">
+                      h
+                    </span>
+                  </div>
+                </div>
+
+                {/* Descrizione modificabile sul posto: sembra testo, il filetto
+                    tratteggiato dice che si può scrivere; cresce con il contenuto. */}
+                <textarea
+                  rows={1}
+                  aria-label={`Descrizione dell'attività per ${proposta.titolo}`}
+                  value={descrizione}
+                  onChange={(e) => lettura.ritocca(proposta.eventoId, "descrizione", e.target.value)}
+                  className="-ml-1.5 mt-1 block field-sizing-content w-[calc(100%+0.375rem)] resize-none rounded-md border border-dashed border-transparent border-b-rose-300 bg-transparent px-1.5 py-0.5 text-sm font-medium text-testo-principale hover:border-solid hover:border-zinc-300 hover:bg-white focus:border-solid focus:border-rose-500 focus:bg-white focus:outline-none focus:ring-1 focus:ring-rose-500 max-sm:min-h-10 max-sm:py-2 dark:border-b-rose-500/40 dark:hover:border-zinc-600 dark:hover:bg-zinc-900 dark:focus:border-rose-500 dark:focus:bg-zinc-900"
+                />
+
+                <div className="mt-1 text-[13px] text-testo-secondario [overflow-wrap:anywhere]">
                   {associata ? (
-                    <div className="flex flex-none flex-col items-end">
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          id={idCampoOre}
-                          type="text"
-                          inputMode="decimal"
-                          aria-label={`Ore da registrare per ${proposta.titolo}`}
-                          value={oreScritte[proposta.eventoId] ?? formattaNumeroOre(proposta.ore)}
-                          onChange={(e) => {
-                            const valore = e.target.value;
-                            setOreScritte((correnti) => ({ ...correnti, [proposta.eventoId]: valore }));
-                          }}
-                          aria-invalid={ore.valido ? undefined : true}
-                          aria-describedby={ore.valido ? undefined : `${idCampoOre}-errore`}
-                          className={`h-10 w-16 rounded-lg border bg-white px-2 text-right text-[15px] font-medium tabular-nums text-testo-principale focus:outline-none focus:ring-1 sm:h-8 dark:bg-zinc-900 ${
-                            ore.valido
-                              ? "border-zinc-200 focus:border-rose-500 focus:ring-rose-500 dark:border-zinc-700"
-                              : "border-red-300 focus:border-red-500 focus:ring-red-500 dark:border-red-500/50"
-                          }`}
-                        />
-                        <span aria-hidden="true" className="text-[13px] text-testo-secondario">
-                          h
-                        </span>
-                      </div>
-                      {/* La durata del calendario resta visibile quando le ore sono state ritoccate. */}
-                      {ore.valore !== proposta.ore && (
-                        <span className="mt-1 whitespace-nowrap text-xs text-testo-metadati">
-                          calendario: {formattaOre(proposta.ore)}
-                        </span>
-                      )}
-                    </div>
+                    <>
+                      {proposta.cliente!.ragioneSociale}
+                      {" · "}
+                      {[proposta.offerta!.codice, proposta.offerta!.descrizione].filter(Boolean).join(" — ")}
+                    </>
                   ) : (
-                    <span className="whitespace-nowrap text-[15px] font-medium tabular-nums text-testo-principale">
-                      {formattaOre(proposta.ore)}
+                    <span className="text-amber-800 dark:text-amber-300">
+                      Cliente e offerta da scegliere
                     </span>
                   )}
                 </div>
 
-                {associata && !ore.valido && (
+                {!ore.valido && (
                   <p
                     id={`${idCampoOre}-errore`}
                     className="mt-2 text-xs font-medium text-red-600 dark:text-red-400"
@@ -387,20 +363,25 @@ export function SezioneProposteCalendario({
                       attesaEsterna={inAttesa}
                       disabled={!ore.valido}
                       onClick={() => conferma(proposta)}
-                      className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-sm font-medium text-white transition-colors hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 sm:h-8 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+                      className={classePulsantePrincipale}
                     >
                       Conferma
                     </PulsanteAttesa>
                   )}
+                  {/* Senza cliente e offerta il form riga è l'unica strada: è l'azione principale. */}
                   <PulsanteAttesa
                     type="button"
                     attesaEsterna={inAttesa}
                     onClick={() =>
-                      onModifica(ore.valore !== undefined ? { ...proposta, ore: ore.valore } : proposta)
+                      onModifica({
+                        ...proposta,
+                        titolo: descrizione,
+                        ore: ore.valore ?? proposta.ore,
+                      })
                     }
-                    className={classePulsante}
+                    className={associata ? classePulsante : classePulsantePrincipale}
                   >
-                    Modifica
+                    {associata ? "Modifica" : "Scegli cliente e offerta"}
                   </PulsanteAttesa>
                   <PulsanteAttesa
                     type="button"

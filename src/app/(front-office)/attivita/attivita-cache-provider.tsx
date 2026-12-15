@@ -34,6 +34,7 @@ import {
   type LetturaGiornata,
 } from "./giornata-cache";
 import { AppuntiRigaProvider } from "./appunti-riga";
+import { ProposteCalendarioProvider } from "./proposte-calendario-del-giorno";
 
 // ── Errore di sessione ──────────────────────────────────────────
 
@@ -516,7 +517,10 @@ function CacheFoglioAttivita({
   return (
     <ContestoCacheAttivita.Provider value={api}>
       {/* Gli appunti del copia e incolla seguono il foglio: cambiandolo si azzerano. */}
-      <AppuntiRigaProvider>{children}</AppuntiRigaProvider>
+      <AppuntiRigaProvider>
+        {/* Come le proposte dal calendario del giorno aperto. */}
+        <ProposteCalendarioProvider>{children}</ProposteCalendarioProvider>
+      </AppuntiRigaProvider>
     </ContestoCacheAttivita.Provider>
   );
 }

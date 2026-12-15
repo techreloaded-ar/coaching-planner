@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup · Proposte dal calendario: elenco contenuto e modifica inline</title>
+<style>
+/* ============================================================
+   Coaching Planner — Dettaglio giornata, pannello «Proposte dal
+   calendario». Stessa lingua visiva della pagina reale: neutri
+   zinc, rosa sui comandi, ambra per ciò che è da completare.
+
+   Cosa cambia rispetto a oggi:
+   1. l'elenco ha un'altezza massima e scorre al proprio interno;
+   2. sparisce la chip «Suggerito dall'AI»: pronte e da completare
+      si distinguono in tre modi alternativi (varianti A, B, C);
+   3. descrizione e ore si ritoccano nella proposta, prima di
+      «Conferma»;
+   4. «Aggiungi riga» non chiude il pannello e non rilegge il
+      calendario (il contatore nella barra del mockup resta a 1).
+   ============================================================ */
+:root{
+  --sfondo:#fafafa; --superficie:#fff; --superficie-2:#f4f4f5;
+  --testo:#27272a; --testo-2:#52525b; --testo-3:#6b6b73;
+  --filo:#e4e4e7; --filo-forte:#d4d4d8;
+  --rosa:#e11d48; --rosa-scuro:#be123c; --rosa-testo:#be123c;
+  --pannello:#fff1f2; --pannello-filo:#fecdd3;
+  --ambra-testo:#92400e; --ambra-filo:#d97706;
+  --scuro:#18181b; --su-scuro:#fff;
+  --verde-sfondo:#ecfdf5; --verde-testo:#047857;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,Roboto,"Helvetica Neue",Arial,sans-serif;
+}
+[data-tema="scuro"]{
+  --sfondo:#09090b; --superficie:#18181b; --superficie-2:#27272a;
+  --testo:#f4f4f5; --testo-2:#d4d4d8; --testo-3:#a1a1aa;
+  --filo:#27272a; --filo-forte:#3f3f46;
+  --rosa:#f43f5e; --rosa-scuro:#fb7185; --rosa-testo:#fda4af;
+  --pannello:#2a141a; --pannello-filo:#5b2230;
+  --ambra-testo:#fcd34d; --ambra-filo:#f59e0b;
+  --scuro:#f4f4f5; --su-scuro:#18181b;
+  --verde-sfondo:#052e22; --verde-testo:#6ee7b7;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--sfondo);color:var(--testo);font:14px/1.45 var(--sans)}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--rosa);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums}
+
+/* ── Barra del mockup (non fa parte dell'app) ── */
+.barra-mockup{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;
+  padding:10px 20px;background:#18181b;color:#e4e4e7;font-size:13px}
+.barra-mockup strong{color:#fff;font-weight:600}
+.barra-mockup fieldset{display:flex;align-items:center;gap:4px;margin:0;padding:0;border:0}
+.barra-mockup legend{float:left;margin-right:8px;padding:0;color:#a1a1aa}
+.barra-mockup label{margin:0;font-size:13px;font-weight:400;color:inherit;display:inline-flex;align-items:center;height:30px;padding:0 10px;border:1px solid #3f3f46;border-radius:8px;cursor:pointer}
+.barra-mockup input{position:absolute;opacity:0}
+.barra-mockup label:has(:checked){background:#fff;border-color:#fff;color:#18181b;font-weight:600}
+.barra-mockup label:has(:focus-visible){outline:2px solid #fda4af;outline-offset:2px}
+.barra-mockup button{height:30px;padding:0 10px;border:1px solid #3f3f46;border-radius:8px;background:none;color:inherit}
+.letture{margin-left:auto;color:#a1a1aa}
+.letture b{color:#fda4af;font-weight:600}
+
+/* ── Pagina ── */
+.pagina{max-width:1280px;margin:0 auto;padding:24px 32px 64px}
+.ritorno{color:var(--testo-3);font-size:14px}
+.giorno{margin-top:14px;font-size:13px;color:var(--testo-3)}
+h1{margin:2px 0 0;font-size:28px;line-height:34px;font-weight:500;letter-spacing:-.02em}
+.sintesi{margin:4px 0 0;color:var(--testo-2)}
+.sintesi b{font-weight:500;color:var(--testo)}
+.area{display:grid;grid-template-columns:minmax(360px,420px) minmax(0,1fr);gap:24px;align-items:start;margin-top:24px}
+.scheda{overflow:hidden;border:1px solid var(--filo);border-radius:12px;background:var(--superficie)}
+h2{margin:0;font-size:15px;font-weight:500}
+
+/* ── Pannello proposte ── */
+.pannello{padding:12px 20px 0;border-bottom:1px solid var(--pannello-filo);background:var(--pannello);box-shadow:inset 3px 0 0 var(--rosa)}
+.pannello[data-vuoto="true"]{padding-bottom:12px;background:var(--superficie-2);border-color:var(--filo);box-shadow:none}
+.avviso{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding-bottom:12px}
+.scintilla{display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:9px;background:var(--rosa);color:#fff}
+.scintilla svg{width:18px;height:18px}
+.avviso h2{font-weight:600}
+.avviso p{margin:0;font-size:13px;color:var(--testo-2)}
+.avviso .testo{flex:1;min-width:0}
+.apri{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 14px;border:0;border-radius:8px;background:var(--rosa);color:#fff;font-weight:600}
+.apri svg{width:16px;height:16px;transition:transform .15s}
+.apri[aria-expanded="true"] svg{transform:rotate(180deg)}
+
+/* 1 · Altezza massima: l'elenco scorre dentro il pannello, il form resta dov'è.
+   L'altezza non è multipla di una riga: l'ultima resta tagliata e dice che c'è altro. */
+.elenco{position:relative;max-height:min(25.5rem,58vh);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  margin:0 -20px;padding:0 20px;list-style:none;border-top:1px solid var(--pannello-filo)}
+.elenco::after{content:"";position:sticky;bottom:0;display:block;height:22px;margin-top:-22px;pointer-events:none;
+  background:linear-gradient(to bottom,transparent,var(--pannello))}
+.elenco[hidden]{display:none}
+
+.proposta{padding:12px 0;border-bottom:1px solid var(--pannello-filo)}
+.proposta:last-of-type{border-bottom:0;padding-bottom:20px}
+.p-testa{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.p-orario{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--testo-3)}
+.p-ore{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--testo-2)}
+.p-ore input{width:56px;height:30px;padding:0 8px;border:1px solid var(--filo-forte);border-radius:8px;background:var(--superficie);
+  text-align:right;font-size:15px;font-weight:500}
+.p-ore small{font-size:12px;color:var(--testo-3)}
+
+/* 3 · Descrizione modificabile sul posto: sembra testo, il filetto tratteggiato
+   dice che si può scrivere; al fuoco diventa un campo vero. Cresce col contenuto. */
+.p-titolo{display:block;width:100%;margin:4px 0 0 -7px;padding:3px 6px;resize:none;field-sizing:content;
+  border:1px solid transparent;border-bottom:1px dashed var(--filo-forte);border-radius:6px 6px 0 0;background:transparent;
+  font-size:14px;font-weight:500;line-height:1.35;color:var(--testo)}
+.p-titolo:hover{border-color:var(--filo-forte);border-style:solid;border-radius:6px;background:var(--superficie)}
+.p-titolo:focus{outline:0;border:1px solid var(--rosa);border-radius:6px;background:var(--superficie);box-shadow:0 0 0 1px var(--rosa)}
+.p-ore input:focus{outline:0;border-color:var(--rosa);box-shadow:0 0 0 1px var(--rosa)}
+.p-cliente{margin-top:5px;font-size:13px;color:var(--testo-2);overflow-wrap:anywhere}
+.da-completare .p-cliente{color:var(--ambra-testo)}
+.p-azioni{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}
+.btn{display:inline-flex;align-items:center;height:32px;padding:0 12px;border:1px solid var(--filo);border-radius:8px;background:var(--superficie);
+  font-size:14px;font-weight:500;color:var(--testo-2)}
+.btn:hover{color:var(--testo)}
+.btn-scuro{border-color:var(--scuro);background:var(--scuro);color:var(--su-scuro)}
+.btn-scuro:hover{color:var(--su-scuro);opacity:.88}
+
+/* 2 · Variante A — due gruppi con intestazione che resta in vista mentre si scorre */
+.gruppo{position:sticky;top:0;z-index:1;margin:0 -20px;padding:7px 20px 6px;background:var(--pannello);
+  border-bottom:1px solid var(--pannello-filo);font-size:12px;font-weight:600;color:var(--testo-2)}
+.gruppo span{font-weight:400;color:var(--testo-3)}
+
+/* 2 · Variante B — un segno accanto all'orario: pieno = pronta, anello tratteggiato = da completare */
+.p-segno{display:none;flex:none;width:8px;height:8px;border-radius:50%}
+[data-variante="B"] .p-segno{display:block}
+[data-variante="B"] .pronta .p-segno{background:var(--rosa)}
+[data-variante="B"] .da-completare .p-segno{width:9px;height:9px;border:1.5px dashed var(--ambra-filo)}
+
+/* 2 · Variante C — superficie: scheda piena = pronta, contorno tratteggiato = bozza da completare */
+[data-variante="C"] .elenco{padding-top:10px}
+[data-variante="C"] .proposta{margin-bottom:8px;padding:10px 12px 11px;border:1px solid var(--pannello-filo);border-radius:10px}
+[data-variante="C"] .proposta:last-of-type{margin-bottom:22px}
+[data-variante="C"] .pronta{background:var(--superficie);box-shadow:0 1px 2px rgb(24 24 27 / .05)}
+[data-variante="C"] .da-completare{border-style:dashed;border-color:var(--filo-forte);background:transparent}
+[data-variante="C"] .p-titolo{margin-left:-7px}
+
+.vuoto{margin:4px 0 0;font-size:14px;color:var(--testo-3)}
+.vuoto-titolo{font-size:13px;font-weight:500;color:var(--testo-2)}
+
+/* ── Form ── */
+.fascia{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 20px;
+  border-bottom:1px solid var(--pannello-filo);background:var(--pannello)}
+.fascia h2{color:var(--rosa-testo)}
+.titolo-form{padding:20px 20px 0}
+form{display:grid;gap:16px;padding:20px}
+label{display:block;margin-bottom:6px;font-size:13px;font-weight:500;color:var(--testo-2)}
+label i{font-style:normal;color:var(--rosa-testo)}
+.campo{display:block;width:100%;height:40px;padding:0 12px;border:1px solid var(--filo);border-radius:8px;background:var(--superficie)}
+textarea.campo{height:auto;padding:8px 12px;resize:vertical}
+.campo:focus{outline:0;border-color:var(--rosa);box-shadow:0 0 0 1px var(--rosa)}
+.due{display:grid;grid-template-columns:110px 1fr;gap:12px}
+.invia{height:40px;border:0;border-radius:8px;background:var(--rosa);color:#fff;font-weight:500}
+.invia:hover,.apri:hover{background:var(--rosa-scuro)}
+[data-tema="scuro"] .invia:hover,[data-tema="scuro"] .apri:hover{color:#18181b}
+.errore{margin:0;font-size:13px;font-weight:500;color:#dc2626}
+
+/* ── Attività della giornata ── */
+.righe h2{margin-bottom:12px}
+.riga{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:16px 20px;border-bottom:1px solid var(--filo)}
+.riga:last-child{border-bottom:0}
+.riga.nuova{animation:arrivo 1.6s ease-out}
+@keyframes arrivo{from{background:var(--pannello)}to{background:transparent}}
+.riga-cliente{font-size:15px;font-weight:500}
+.riga-offerta{margin-top:2px;font-size:13px;color:var(--testo-2)}
+.riga-nota{margin:8px 0 0;color:var(--testo-2)}
+.riga-ore{flex:none;text-align:right;font-size:18px;font-weight:500;line-height:24px;white-space:nowrap}
+.badge{display:block;margin-top:4px;padding:1px 7px;border-radius:6px;background:var(--verde-sfondo);font-size:12px;font-weight:500;color:var(--verde-testo)}
+.nessuna{padding:32px 20px;border:1px dashed var(--filo-forte);border-radius:12px;text-align:center;color:var(--testo-3)}
+
+@media (max-width:900px){
+  .pagina{padding:16px 16px 48px}
+  .area{grid-template-columns:1fr}
+  .pannello,.fascia{padding-left:16px;padding-right:16px}
+  .elenco,.gruppo{margin:0 -16px;padding-left:16px;padding-right:16px}
+  .p-ore input,.btn{height:40px}
+  .letture{margin-left:0}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<div class="barra-mockup" role="region" aria-label="Controlli del mockup">
+  <strong>Mockup</strong>
+  <fieldset>
+    <legend>Pronte / da completare</legend>
+    <label><input type="radio" name="variante" value="A" checked>A · Due gruppi</label>
+    <label><input type="radio" name="variante" value="B">B · Segno a margine</label>
+    <label><input type="radio" name="variante" value="C">C · Superficie</label>
+  </fieldset>
+  <fieldset>
+    <legend>Proposte</legend>
+    <label><input type="radio" name="quante" value="8" checked>8</label>
+    <label><input type="radio" name="quante" value="3">3</label>
+  </fieldset>
+  <button type="button" id="tema">Tema scuro</button>
+  <button type="button" id="ricomincia">Ricomincia</button>
+  <span class="letture">Letture del calendario e richieste a Jev: <b id="letture">1</b></span>
+</div>
+
+<div class="pagina">
+  <div class="ritorno">‹ Torna al calendario</div>
+  <div class="giorno">Martedì</div>
+  <h1>15 dicembre 2026</h1>
+  <p class="sintesi"><b class="num" id="s-righe">0</b> attività · <b class="num" id="s-ore">0</b> h in totale</p>
+
+  <div class="area" id="area" data-variante="A">
+    <section class="scheda" aria-labelledby="titolo-form">
+      <div id="pannello"></div>
+      <div id="testa-form"></div>
+      <form id="form" novalidate>
+        <div>
+          <label for="cliente">Cliente <i>*</i></label>
+          <select id="cliente" class="campo"></select>
+        </div>
+        <div>
+          <label for="offerta">Offerta <i>*</i></label>
+          <select id="offerta" class="campo"></select>
+        </div>
+        <div class="due">
+          <div>
+            <label for="ore">Ore <i>*</i></label>
+            <input id="ore" class="campo num" inputmode="decimal" placeholder="es. 1,5">
+          </div>
+          <div>
+            <label for="categoria">Categoria</label>
+            <select id="categoria" class="campo"><option>Fatturabile</option><option>Non fatturabile</option><option>Investimento</option></select>
+          </div>
+        </div>
+        <div>
+          <label for="nota">Nota</label>
+          <textarea id="nota" class="campo" rows="2" placeholder="Nota descrittiva (opzionale)"></textarea>
+        </div>
+        <p class="errore" id="errore" role="alert" hidden>Compila cliente, offerta e ore.</p>
+        <button class="invia" type="submit">+ Aggiungi riga</button>
+      </form>
+    </section>
+
+    <section class="righe" aria-labelledby="titolo-righe">
+      <h2 id="titolo-righe">Attività della giornata</h2>
+      <div id="righe"></div>
+    </section>
+  </div>
+</div>
+
+<script>
+// Dati dimostrativi: 8 impegni del giorno, 5 riconosciuti da Jev e 3 no.
+const OFFERTE = {
+  TechSolutions: ["OFF-2026-014 — Agile coaching team Alfa"],
+  DataFlow: ["OFF-2026-021 — Percorso OKR", "OFF-2026-027 — Formazione Scrum"],
+  "NordEst Logistica": ["OFF-2026-030 — Avvio Kanban"],
+};
+const PROPOSTE = [
+  ["09:00", "10:00", "Coaching team Alfa", 1, "TechSolutions", 0],
+  ["10:00", "10:30", "Allineamento interno", 0.5],
+  ["10:30", "12:30", "Workshop OKR con la direzione", 2, "DataFlow", 0],
+  ["12:30", "13:00", "Call con Marta", 0.5],
+  ["14:00", "15:00", "Retrospettiva sprint 42", 1, "TechSolutions", 0],
+  ["15:00", "15:45", "Preparazione materiali", 0.75],
+  ["16:00", "17:00", "Sync Product Owner", 1, "DataFlow", 0],
+  ["17:00", "18:00", "Formazione Kanban — sessione 1", 1, "NordEst Logistica", 0],
+].map(([inizio, fine, titolo, ore, cliente, i], id) => ({
+  id, inizio, fine, titolo, ore, oreCalendario: ore,
+  cliente: cliente ?? null, offerta: cliente ? OFFERTE[cliente][i] : null,
+}));
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const fmt = (n) => String(n).replace(".", ",");
+const numero = (s) => { const n = Number(String(s).replace(",", ".")); return n > 0 && n <= 24 ? n : null; };
+
+let proposte, righe, aperto, nelForm;
+
+function ricomincia() {
+  const quante = Number(document.querySelector("[name=quante]:checked").value);
+  proposte = (quante === 3 ? PROPOSTE.slice(0, 3) : PROPOSTE).map((p) => ({ ...p }));
+  righe = []; aperto = true; nelForm = null;
+  svuotaForm(); disegna();
+}
+
+function rigaProposta(p) {
+  const pronta = p.cliente !== null;
+  const ritoccata = numero(p.ore) !== p.oreCalendario;
+  return `<li class="proposta ${pronta ? "pronta" : "da-completare"}" data-id="${p.id}">
+    <div class="p-testa">
+      <span class="p-orario num"><span class="p-segno" aria-hidden="true"></span>${p.inizio}–${p.fine}</span>
+      <span class="p-ore"><small>${ritoccata ? `calendario: ${fmt(p.oreCalendario)} h` : ""}</small>
+        <input class="num" data-campo="ore" inputmode="decimal" value="${esc(fmt(p.ore))}" aria-label="Ore da registrare per ${esc(p.titolo)}"> h</span>
+    </div>
+    <textarea class="p-titolo" data-campo="titolo" rows="1" aria-label="Descrizione dell'attività, ${p.inizio}–${p.fine}">${esc(p.titolo)}</textarea>
+    <div class="p-cliente">${pronta ? `${esc(p.cliente)} · ${esc(p.offerta)}` : "Cliente e offerta da scegliere"}</div>
+    <div class="p-azioni">
+      ${pronta
+        ? `<button class="btn btn-scuro" data-azione="conferma">Conferma</button><button class="btn" data-azione="modifica">Modifica</button>`
+        : `<button class="btn btn-scuro" data-azione="modifica">Scegli cliente e offerta</button>`}
+      <button class="btn" data-azione="rifiuta">Rifiuta</button>
+    </div>
+  </li>`;
+}
+
+function disegna() {
+  const variante = document.querySelector("[name=variante]:checked").value;
+  $("area").dataset.variante = variante;
+  const visibili = proposte.filter((p) => p.id !== nelForm);
+  const pronte = visibili.filter((p) => p.cliente !== null);
+  const daCompletare = visibili.filter((p) => p.cliente === null);
+  const scorrimento = document.querySelector(".elenco")?.scrollTop ?? 0;
+
+  if (visibili.length === 0) {
+    $("pannello").innerHTML = `<div class="pannello" data-vuoto="true"><div class="vuoto-titolo">Proposte dal calendario</div>
+      <p class="vuoto">Nessun impegno da proporre per questa giornata.</p></div>`;
+  } else {
+    const sintesi = [pronte.length && `${pronte.length} ${pronte.length === 1 ? "pronta" : "pronte"} da confermare`,
+      daCompletare.length && `${daCompletare.length} da completare`].filter(Boolean).join(" · ");
+    const corpo = variante === "A"
+      ? (pronte.length ? `<li class="gruppo" role="presentation">Pronte da confermare <span>· cliente e offerta riconosciuti dall'AI</span></li>` + pronte.map(rigaProposta).join("") : "")
+        + (daCompletare.length ? `<li class="gruppo" role="presentation">Da completare <span>· cliente e offerta da scegliere</span></li>` + daCompletare.map(rigaProposta).join("") : "")
+      : visibili.map(rigaProposta).join("");
+    $("pannello").innerHTML = `<div class="pannello">
+      <div class="avviso">
+        <span class="scintilla" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l1.9 5.2a3 3 0 0 0 1.8 1.8l5.2 1.9-5.2 1.9a3 3 0 0 0-1.8 1.8L12 20.3l-1.9-5.2a3 3 0 0 0-1.8-1.8L3.1 11.4l5.2-1.9a3 3 0 0 0 1.8-1.8z"/></svg></span>
+        <div class="testo"><h2>${visibili.length === 1 ? "1 proposta" : `${visibili.length} proposte`} dal calendario</h2><p>${sintesi}</p></div>
+        <button type="button" class="apri" id="apri" aria-expanded="${aperto}" aria-controls="elenco">${aperto ? "Nascondi" : "Mostra"} proposte
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      </div>
+      <ul class="elenco" id="elenco" tabindex="0" aria-label="Proposte dal calendario" ${aperto ? "" : "hidden"}>${corpo}</ul>
+    </div>`;
+    // 4 · il pannello resta com'era: aperto e alla stessa altezza di scorrimento.
+    document.querySelector(".elenco").scrollTop = scorrimento;
+  }
+
+  $("testa-form").innerHTML = nelForm === null
+    ? `<h2 class="titolo-form" id="titolo-form">Nuova riga attività</h2>`
+    : `<div class="fascia"><h2 id="titolo-form">Nuova riga dalla proposta del calendario</h2><button type="button" class="btn" id="annulla">Annulla</button></div>`;
+
+  $("righe").innerHTML = righe.length === 0
+    ? `<div class="nessuna">Nessuna attività registrata per questa giornata.<br>Usa il form di inserimento per aggiungerne una.</div>`
+    : `<div class="scheda">${righe.map((r, i) => `<div class="riga ${i === righe.length - 1 && r.nuova ? "nuova" : ""}">
+        <div><div class="riga-cliente">${esc(r.cliente)}</div><div class="riga-offerta">${esc(r.offerta)}</div>${r.nota ? `<p class="riga-nota">${esc(r.nota)}</p>` : ""}</div>
+        <div class="riga-ore num">${fmt(r.ore)} h<span class="badge">${esc(r.categoria)}</span></div></div>`).join("")}</div>`;
+  righe.forEach((r) => (r.nuova = false));
+  $("s-righe").textContent = righe.length;
+  $("s-ore").textContent = fmt(righe.reduce((s, r) => s + r.ore, 0));
+}
+
+function opzioni(select, voci, segnaposto) {
+  select.innerHTML = `<option value="">${segnaposto}</option>` + voci.map((v) => `<option>${esc(v)}</option>`).join("");
+}
+function svuotaForm() {
+  opzioni($("cliente"), Object.keys(OFFERTE), "Seleziona un cliente");
+  opzioni($("offerta"), [], "Seleziona prima un cliente");
+  $("ore").value = ""; $("nota").value = ""; $("categoria").selectedIndex = 0; $("errore").hidden = true;
+}
+const aggiungiRiga = (r) => righe.push({ ...r, nuova: true });
+
+$("cliente").addEventListener("change", (e) => opzioni($("offerta"), OFFERTE[e.target.value] ?? [], "Seleziona un'offerta"));
+
+// Le modifiche sul posto restano sulla proposta: «Conferma» e «Modifica» partono da lì.
+$("pannello").addEventListener("input", (e) => {
+  const p = proposte.find((x) => x.id === Number(e.target.closest(".proposta")?.dataset.id));
+  if (!p) return;
+  p[e.target.dataset.campo] = e.target.value;
+  // La durata del calendario resta visibile quando le ore sono state ritoccate.
+  if (e.target.dataset.campo === "ore") {
+    e.target.previousElementSibling.textContent = numero(p.ore) !== p.oreCalendario ? `calendario: ${fmt(p.oreCalendario)} h` : "";
+  }
+});
+$("pannello").addEventListener("click", (e) => {
+  if (e.target.closest("#apri")) { aperto = !aperto; return disegna(); }
+  const azione = e.target.dataset.azione;
+  const p = proposte.find((x) => x.id === Number(e.target.closest(".proposta")?.dataset.id));
+  if (!azione || !p) return;
+  if (azione === "conferma") {
+    const ore = numero(p.ore);
+    if (ore === null) return e.target.closest(".proposta").querySelector("[data-campo=ore]").focus();
+    aggiungiRiga({ cliente: p.cliente, offerta: p.offerta, ore, nota: p.titolo.trim(), categoria: "Fatturabile" });
+  }
+  if (azione === "modifica") {
+    svuotaForm();
+    nelForm = p.id;
+    if (p.cliente) {
+      $("cliente").value = p.cliente;
+      opzioni($("offerta"), OFFERTE[p.cliente], "Seleziona un'offerta");
+      $("offerta").value = p.offerta;
+    }
+    $("ore").value = fmt(p.ore); $("nota").value = p.titolo;
+    disegna();
+    return (p.cliente ? $("ore") : $("cliente")).focus();
+  }
+  proposte = proposte.filter((x) => x !== p);
+  disegna();
+});
+
+$("testa-form").addEventListener("click", (e) => {
+  if (e.target.id === "annulla") { nelForm = null; svuotaForm(); disegna(); }
+});
+
+$("form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const ore = numero($("ore").value);
+  $("errore").hidden = Boolean($("cliente").value && $("offerta").value && ore !== null);
+  if (!$("errore").hidden) return;
+  aggiungiRiga({ cliente: $("cliente").value, offerta: $("offerta").value, ore, nota: $("nota").value.trim(), categoria: $("categoria").value });
+  // 4 · la proposta passata dal form esce dall'elenco; nessuna rilettura del calendario.
+  if (nelForm !== null) proposte = proposte.filter((x) => x.id !== nelForm);
+  nelForm = null; svuotaForm(); disegna();
+});
+
+document.querySelectorAll("[name=variante]").forEach((r) => r.addEventListener("change", disegna));
+document.querySelectorAll("[name=quante]").forEach((r) => r.addEventListener("change", ricomincia));
+$("ricomincia").addEventListener("click", ricomincia);
+$("tema").addEventListener("click", (e) => {
+  const scuro = document.documentElement.dataset.tema !== "scuro";
+  document.documentElement.dataset.tema = scuro ? "scuro" : "chiaro";
+  e.target.textContent = scuro ? "Tema chiaro" : "Tema scuro";
+});
+ricomincia();
+</script>
+</body>
+</html>

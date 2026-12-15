@@ -37,7 +37,8 @@ import {
   sommaOre,
   type CategoriaAttivita,
 } from "@/domain/types";
-import { SezioneProposteCalendario, useProposteCalendario } from "./proposte-calendario";
+import { SezioneProposteCalendario } from "./proposte-calendario";
+import { useProposteCalendario } from "../proposte-calendario-del-giorno";
 import type {
   DatiGiornataAttivita,
   RigaAttivitaClient,
@@ -1022,11 +1023,8 @@ export default function DettaglioGiornata({
           >
             <SezioneProposteCalendario
               data={data}
-              stato={proposteCalendario.stato}
-              proposte={proposteCalendario.proposte.filter(
-                (p) => p.eventoId !== eventoDaProposta
-              )}
-              onPropostaGestita={rimuoviProposta}
+              lettura={proposteCalendario}
+              eventoNelForm={eventoDaProposta}
               onRigaCreata={invalidaDopoMutazione}
               onModifica={handleModificaProposta}
             />
