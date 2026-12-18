@@ -39,12 +39,16 @@ export default function IndicazioniProposte({ iniziali }: { iniziali: string }) 
       aria-labelledby="titolo-indicazioni-proposte"
       className="border-t border-zinc-100 px-4 pt-3.5 pb-4 dark:border-zinc-800"
     >
-      <h4 id="titolo-indicazioni-proposte" className="text-sm font-semibold text-testo-principale">
-        Indicazioni per le proposte
-      </h4>
+      {/* «(opzionale)» resta fuori dal titolo: il nome del gruppo e del campo non cambia. */}
+      <div className="flex items-baseline gap-2">
+        <h4 id="titolo-indicazioni-proposte" className="text-sm font-semibold text-testo-principale">
+          Indicazioni per le proposte
+        </h4>
+        <span className="text-xs text-testo-metadati">(opzionale)</span>
+      </div>
       <p id="descrizione-indicazioni-proposte" className="text-[13px] text-testo-metadati">
-        Qui puoi darci qualche indicazione in più: quali sigle usi per i clienti, su quale offerta
-        lavori di più, quali impegni non vuoi vedere proposti.
+        Qui puoi dare qualche indicazione in più: ad esempio quali sigle usi per identificare i
+        clienti o quali impegni non vuoi vedere proposti.
       </p>
       <textarea
         aria-labelledby="titolo-indicazioni-proposte"
