@@ -119,6 +119,9 @@ model Collaboratore {
   cognome           String
   partitaIva        String?
   attivo            Boolean  @default(true)
+  /// Indicazioni personali (max 1000 caratteri) per abbinare gli impegni del
+  /// calendario a cliente e offerta; restano anche scollegando il calendario.
+  indicazioniProposteCalendario String? @db.Text
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 

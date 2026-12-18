@@ -24,7 +24,9 @@ export async function calendarioCollegato(collaboratoreId: string): Promise<bool
  * Proposte della giornata `YYYY-MM-DD` per il collaboratore indicato.
  *
  * Una richiesta a Jev per proposta, e solo se ci sono proposte e offerte
- * abilitate: gli eventi che giudica non lavorativi sono esclusi, e cliente e
+ * abilitate, con le indicazioni personali del collaboratore: gli eventi che
+ * giudica non lavorativi sono esclusi, quelli che le indicazioni chiedono di
+ * non proporre finiscono in `nonProposte` (visibili a richiesta), e cliente e
  * offerta sono precompilati solo con cliente identificato, confidenza sopra
  * soglia e offerta attiva. Un calendario illeggibile produce lo stato `ERRORE`
  * senza eccezioni: la giornata resta utilizzabile per l'inserimento manuale.
@@ -35,11 +37,14 @@ export async function proposteCalendarioPerCollaboratoreAutorizzato(
 ): Promise<ProposteCalendarioGiornata> {
   const collegamento = await db.collegamentoCalendarioGoogle.findUnique({
     where: { collaboratoreId },
-    select: { refreshTokenCifrato: true },
+    select: {
+      refreshTokenCifrato: true,
+      collaboratore: { select: { indicazioniProposteCalendario: true } },
+    },
   });
 
   if (!collegamento) {
-    return { stato: "NON_COLLEGATO", proposte: [] };
+    return { stato: "NON_COLLEGATO", proposte: [], nonProposte: [] };
   }
 
   let eventi: EventoGoogle[];
@@ -53,7 +58,7 @@ export async function proposteCalendarioPerCollaboratoreAutorizzato(
       "Lettura del calendario Google non riuscita:",
       errore instanceof Error ? errore.message : errore
     );
-    return { stato: "ERRORE", proposte: [] };
+    return { stato: "ERRORE", proposte: [], nonProposte: [] };
   }
 
   const gestiti = await db.eventoCalendarioGestito.findMany({
@@ -67,7 +72,7 @@ export async function proposteCalendarioPerCollaboratoreAutorizzato(
   );
 
   if (proposte.length === 0) {
-    return { stato: "COLLEGATO", proposte: [] };
+    return { stato: "COLLEGATO", proposte: [], nonProposte: [] };
   }
 
   // Anche le offerte chiuse: servono a Jev per distinguere un rinnovo dal
@@ -88,27 +93,32 @@ export async function proposteCalendarioPerCollaboratoreAutorizzato(
   });
   const offertePerId = new Map(offerte.map((o) => [o.id, o]));
 
-  const { associazioni, nonLavorativi } = await analizzaEventiCalendario(
+  const { associazioni, nonLavorativi, esclusiDalleIndicazioni } = await analizzaEventiCalendario(
     proposte,
     offerte,
-    giorno
+    giorno,
+    collegamento.collaboratore.indicazioniProposteCalendario ?? ""
   );
+
+  const perIlClient = (p: (typeof proposte)[number]) => {
+    const offerta = offertePerId.get(associazioni.get(p.eventoId) ?? "");
+    return {
+      eventoId: p.eventoId,
+      titolo: p.titolo,
+      inizio: p.inizio,
+      fine: p.fine,
+      ore: p.ore,
+      cliente: offerta ? offerta.cliente : null,
+      offerta: offerta
+        ? { id: offerta.id, codice: offerta.codice, descrizione: offerta.descrizione }
+        : null,
+    };
+  };
+  const lavorative = proposte.filter((p) => !nonLavorativi.has(p.eventoId));
 
   return {
     stato: "COLLEGATO",
-    proposte: proposte.filter((p) => !nonLavorativi.has(p.eventoId)).map((p) => {
-      const offerta = offertePerId.get(associazioni.get(p.eventoId) ?? "");
-      return {
-        eventoId: p.eventoId,
-        titolo: p.titolo,
-        inizio: p.inizio,
-        fine: p.fine,
-        ore: p.ore,
-        cliente: offerta ? offerta.cliente : null,
-        offerta: offerta
-          ? { id: offerta.id, codice: offerta.codice, descrizione: offerta.descrizione }
-          : null,
-      };
-    }),
+    proposte: lavorative.filter((p) => !esclusiDalleIndicazioni.has(p.eventoId)).map(perIlClient),
+    nonProposte: lavorative.filter((p) => esclusiDalleIndicazioni.has(p.eventoId)).map(perIlClient),
   };
 }

@@ -47,6 +47,10 @@ interface SezioneProposteCalendarioProps {
  * dov'è. Un segno accanto all'orario distingue le proposte con cliente e
  * offerta riconosciuti dall'AI (pieno) da quelle da completare (tratteggiato).
  * Lettura in corso, errore e assenza di proposte restano una striscia discreta.
+ *
+ * Gli impegni che le indicazioni del collaboratore chiedono di non proporre non
+ * spariscono: una riga discreta li conta e li mostra, e «Proponilo comunque» li
+ * porta tra le proposte, nel caso le indicazioni siano state fraintese.
  */
 export function SezioneProposteCalendario({
   data,
@@ -60,6 +64,8 @@ export function SezioneProposteCalendario({
   const proposte = lettura.proposte.filter((p) => p.eventoId !== eventoNelForm);
   const [inAttesaId, setInAttesaId] = useState<string | null>(null);
   const [errori, setErrori] = useState<Record<string, string>>({});
+  const [nonProposteVisibili, setNonProposteVisibili] = useState(false);
+  const { nonProposte } = lettura;
 
   const validaOreProposta = useCallback(
     (proposta: PropostaCalendarioClient) =>
@@ -396,6 +402,53 @@ export function SezioneProposteCalendario({
             );
           })}
         </ul>
+      )}
+
+      {stato === "COLLEGATO" && nonProposte.length > 0 && (
+        <div className="mt-2">
+          <button
+            type="button"
+            aria-expanded={nonProposteVisibili}
+            aria-controls="elenco-impegni-non-proposti"
+            onClick={() => setNonProposteVisibili(!nonProposteVisibili)}
+            className="cursor-pointer py-1 text-left text-[13px] text-testo-metadati underline-offset-2 hover:text-testo-principale hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600"
+          >
+            {nonProposte.length === 1
+              ? "1 impegno non proposto per le tue indicazioni"
+              : `${nonProposte.length} impegni non proposti per le tue indicazioni`}
+            {" · "}
+            {nonProposteVisibili ? "Nascondi" : "Mostra"}
+          </button>
+          <ul
+            id="elenco-impegni-non-proposti"
+            hidden={!nonProposteVisibili}
+            className="mt-1 divide-y divide-zinc-200 dark:divide-zinc-800"
+          >
+            {nonProposte.map((impegno) => (
+              <li
+                key={impegno.eventoId}
+                aria-label={`Impegno non proposto ${impegno.titolo}`}
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-testo-principale [overflow-wrap:anywhere]">
+                    {impegno.titolo}
+                  </p>
+                  <p className="text-xs tabular-nums text-testo-metadati">
+                    {impegno.inizio}–{impegno.fine} · {formattaOre(impegno.ore)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => lettura.proponiComunque(impegno.eventoId)}
+                  className={`${classePulsante} cursor-pointer`}
+                >
+                  Proponilo comunque
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </section>
   );

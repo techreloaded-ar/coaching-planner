@@ -198,4 +198,6 @@ export interface PropostaCalendarioClient {
 export interface ProposteCalendarioGiornata {
   stato: "NON_COLLEGATO" | "COLLEGATO" | "ERRORE";
   proposte: PropostaCalendarioClient[];
+  /** Impegni che le indicazioni del collaboratore chiedono di non proporre */
+  nonProposte: PropostaCalendarioClient[];
 }

@@ -53,7 +53,14 @@ const ETICHETTA_FRR = "Ferramenta Rossi S.r.l. – FRR-KANBAN";
 const API_KEY = "chiave-openrouter-segreta";
 
 /** Risposta System One con le probabilità indicate. */
-function rispostaJev(scelta: string, confidenza: number, cliente: number, nonLavorativo = 0.05): Response {
+function rispostaJev(
+  scelta: string,
+  confidenza: number,
+  cliente: number,
+  nonLavorativo = 0.05,
+  /** Risposta a `excludedByConsultant`, chiesta solo con le indicazioni */
+  esclusoDalleIndicazioni?: number
+): Response {
   return new Response(
     JSON.stringify({
       model: "typesafe/jev-1.14-20261014",
@@ -61,6 +68,9 @@ function rispostaJev(scelta: string, confidenza: number, cliente: number, nonLav
         clientIdentified: { type: "noul", noul: cliente },
         offer: { type: "choice", choice: scelta, confidence: confidenza, probabilities: { [scelta]: confidenza } },
         notWorkRelated: { type: "noul", noul: nonLavorativo },
+        ...(esclusoDalleIndicazioni === undefined
+          ? {}
+          : { excludedByConsultant: { type: "noul", noul: esclusoDalleIndicazioni } }),
       },
       usage: { input_tokens: 700, output_tokens: 75, cost: 0.00003 },
     }),
@@ -493,5 +503,101 @@ describe("analizzaEventiCalendario in E2E_TEST_MODE", () => {
     expect(vi.mocked(console.info).mock.calls[0][0]).toMatch(
       /^Jev: esito=ok modello=simulato-e2e eventi=8 offerte=3 durataMs=\d+ associazioniAlta=3 associazioniBassa=1 nonLavorativi=1$/
     );
+  });
+});
+
+describe("analizzaEventiCalendario con le indicazioni del collaboratore", () => {
+  const mockFetch = vi.fn();
+  const INDICAZIONI = "VDA = Banca Valdostana\nNon propormi i meeting con Ferramenta Rossi";
+
+  beforeEach(() => {
+    vi.stubGlobal("fetch", mockFetch);
+    vi.stubEnv("E2E_TEST_MODE", "false");
+    vi.stubEnv("OPENROUTER_API_KEY", API_KEY);
+    vi.stubEnv("JEV_MODEL", "");
+    vi.stubEnv("JEV_SOGLIA_CONFIDENZA", "");
+    mockFetch.mockReset();
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("senza indicazioni (o solo spazi) la richiesta è quella di sempre", async () => {
+    mockFetch.mockImplementation(async () => rispostaJev(ETICHETTA_BVL, 0.9, 0.9));
+
+    await analizzaEventiCalendario([proposta("ev", "Steering")], OFFERTE, GIORNO);
+    await analizzaEventiCalendario([proposta("ev", "Steering")], OFFERTE, GIORNO, "  \n ");
+
+    const [senza, soloSpazi] = corpiInviati(mockFetch);
+    expect(soloSpazi).toEqual(senza);
+    expect(senza.state).not.toHaveProperty("consultantNotes");
+    expect(Object.keys(senza.questions)).toEqual(["clientIdentified", "offer", "notWorkRelated"]);
+    expect(JSON.stringify(senza)).not.toContain("consultant's notes");
+  });
+
+  it("con le indicazioni le invia nello state, le cita nei criteri e chiede se escludono l'impegno", async () => {
+    mockFetch.mockImplementation(async () => rispostaJev(ETICHETTA_BVL, 0.9, 0.9, 0.05, 0.1));
+
+    await analizzaEventiCalendario([proposta("ev", "Sync VDA")], OFFERTE, GIORNO, `  ${INDICAZIONI}\n`);
+
+    const [corpo] = corpiInviati(mockFetch);
+    expect(corpo.state.consultantNotes).toBe(INDICAZIONI);
+    expect(corpo.questions.clientIdentified.criteria.true).toContain("consultant's notes");
+    expect(corpo.questions.offer.instructions).toContain("consultant's notes");
+    expect(corpo.questions.excludedByConsultant.type).toBe("noul");
+    expect(vi.mocked(console.info).mock.calls[0][0]).toContain(` indicazioni=${INDICAZIONI.length} `);
+  });
+
+  it("un impegno che le indicazioni escludono non è associato né proposto", async () => {
+    mockFetch
+      .mockResolvedValueOnce(rispostaJev(ETICHETTA_BVL, 0.95, 0.95, 0.05, 0.1))
+      .mockResolvedValueOnce(rispostaJev(ETICHETTA_FRR, 0.9, 0.9, 0.05, 0.9));
+
+    const analisi = await analizzaEventiCalendario(
+      [proposta("ev-vda", "Sync VDA"), proposta("ev-frr", "Steering Ferramenta Rossi")],
+      OFFERTE,
+      GIORNO,
+      INDICAZIONI
+    );
+
+    expect([...analisi.associazioni]).toEqual([["ev-vda", "off-bvl"]]);
+    expect([...analisi.esclusiDalleIndicazioni]).toEqual(["ev-frr"]);
+    expect(analisi.nonLavorativi.size).toBe(0);
+    expect(vi.mocked(console.info).mock.calls[0][0]).toMatch(/ esclusiDalleIndicazioni=1$/);
+  });
+
+  it("con le indicazioni una risposta senza excludedByConsultant non è valida", async () => {
+    mockFetch.mockResolvedValue(rispostaJev(ETICHETTA_BVL, 0.95, 0.95));
+
+    const analisi = await analizzaEventiCalendario([proposta("ev", "Sync VDA")], OFFERTE, GIORNO, INDICAZIONI);
+
+    expect(analisi.associazioni.size).toBe(0);
+    expect(analisi.esclusiDalleIndicazioni.size).toBe(0);
+    expect(vi.mocked(console.warn).mock.calls[0][0]).toContain("esito=risposta-non-valida");
+  });
+
+  it("in E2E_TEST_MODE simula sigle ed esclusioni scritte nelle indicazioni", async () => {
+    vi.stubEnv("E2E_TEST_MODE", "true");
+
+    const analisi = await analizzaEventiCalendario(
+      [
+        proposta("ev-sigla", "Sync VDA"),
+        proposta("ev-sigla-parziale", "Sync VDAX"),
+        proposta("ev-escluso", "Steering Rossi magazzino"),
+        proposta("ev-libero", "Allineamento"),
+      ],
+      OFFERTE,
+      GIORNO,
+      "VDA = banca valdostana\nNon propormi gli impegni «steering rossi»"
+    );
+
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect([...analisi.associazioni]).toEqual([["ev-sigla", "off-bvl"]]);
+    expect([...analisi.esclusiDalleIndicazioni]).toEqual(["ev-escluso"]);
   });
 });

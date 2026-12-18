@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockProfilo, mockSessione, mockScambia, mockCollegamento, mockGestito, mockCollaboratoreCorrente, mockRevalidate } =
+const { mockProfilo, mockSessione, mockScambia, mockCollegamento, mockGestito, mockCollaboratore, mockCollaboratoreCorrente, mockRevalidate } =
   vi.hoisted(() => ({
     mockProfilo: vi.fn(),
     mockSessione: vi.fn(),
     mockScambia: vi.fn(),
     mockCollegamento: { upsert: vi.fn(), deleteMany: vi.fn() },
     mockGestito: { createMany: vi.fn() },
+    mockCollaboratore: { update: vi.fn() },
     mockCollaboratoreCorrente: vi.fn(),
     mockRevalidate: vi.fn(),
   }));
@@ -21,7 +22,11 @@ vi.mock("@/lib/dal", async (importOriginal) => {
   };
 });
 vi.mock("@/lib/db", () => ({
-  db: { collegamentoCalendarioGoogle: mockCollegamento, eventoCalendarioGestito: mockGestito },
+  db: {
+    collegamentoCalendarioGoogle: mockCollegamento,
+    eventoCalendarioGestito: mockGestito,
+    collaboratore: mockCollaboratore,
+  },
 }));
 vi.mock("@/lib/calendario-google", () => ({
   scambiaCodiceCalendario: mockScambia,
@@ -33,7 +38,11 @@ import { NextRequest } from "next/server";
 import { ErroreAutorizzazione } from "@/lib/dal";
 import { GET as collega } from "@/app/api/calendario-google/collega/route";
 import { GET as callback } from "@/app/api/calendario-google/callback/route";
-import { rifiutaPropostaCalendario, scollegaCalendarioGoogle } from "@/lib/actions/calendario-google";
+import {
+  rifiutaPropostaCalendario,
+  salvaIndicazioniProposteCalendario,
+  scollegaCalendarioGoogle,
+} from "@/lib/actions/calendario-google";
 import { decifraToken } from "@/lib/cifratura-token";
 
 const BASE = "http://localhost:3000";
@@ -156,6 +165,35 @@ describe("GET /api/calendario-google/callback (US-001)", () => {
 });
 
 describe("azioni del calendario", () => {
+  it("salva le indicazioni del solo collaboratore corrente, senza spazi ai bordi", async () => {
+    expect(await salvaIndicazioniProposteCalendario("  TS = TechSolutions\n")).toEqual({ success: true });
+
+    expect(mockCollaboratore.update).toHaveBeenCalledWith({
+      where: { id: "collab-1" },
+      data: { indicazioniProposteCalendario: "TS = TechSolutions" },
+    });
+    expect(mockRevalidate).toHaveBeenCalledWith("/", "layout");
+  });
+
+  it("un testo vuoto cancella le indicazioni", async () => {
+    await salvaIndicazioniProposteCalendario("   ");
+
+    expect(mockCollaboratore.update).toHaveBeenCalledWith({
+      where: { id: "collab-1" },
+      data: { indicazioniProposteCalendario: null },
+    });
+  });
+
+  it("rifiuta indicazioni oltre i 1000 caratteri o senza profilo operativo", async () => {
+    expect(await salvaIndicazioniProposteCalendario("x".repeat(1001))).toEqual({
+      success: false,
+      error: "Le indicazioni possono avere al massimo 1000 caratteri",
+    });
+    mockCollaboratoreCorrente.mockResolvedValue(null);
+    expect((await salvaIndicazioniProposteCalendario("TS = TechSolutions")).success).toBe(false);
+    expect(mockCollaboratore.update).not.toHaveBeenCalled();
+  });
+
   it("scollega rimuovendo il solo token del collaboratore corrente (US-001 AC-5)", async () => {
     await scollegaCalendarioGoogle();
 

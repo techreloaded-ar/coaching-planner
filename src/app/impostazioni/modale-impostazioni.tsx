@@ -31,11 +31,14 @@ export function useApriImpostazioni() {
 export function ProviderImpostazioni({
   collegato,
   emailAccesso,
+  indicazioniProposte,
   children,
 }: {
   /** Stato del connettore Google Calendar; `null` senza profilo collaboratore attivo */
   collegato: boolean | null;
   emailAccesso: string;
+  /** Indicazioni personali per le proposte dal calendario, vuote se assenti */
+  indicazioniProposte: string;
   children: React.ReactNode;
 }) {
   const [categoria, setCategoria] = useState<CategoriaImpostazioni | null>(null);
@@ -143,6 +146,7 @@ export function ProviderImpostazioni({
                       collegato={collegato}
                       esito={esitoCalendario}
                       emailAccesso={emailAccesso}
+                      indicazioniProposte={indicazioniProposte}
                     />
                   </section>
                 )}

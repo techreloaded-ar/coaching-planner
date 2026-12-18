@@ -13,7 +13,10 @@ import { FUSO_GIORNATA, type PropostaEvento } from "@/domain/calendario-google";
 // descrizione, orario, domini degli invitati esterni (mai gli indirizzi; i
 // DOMINI_INTERNI sono tolti qui) e organizzazioni ricavate dai loro nomi
 // visualizzati (mai il nome della persona), più le offerte abilitate per il
-// collaboratore, comprese le chiuse, con la sigla di ogni cliente. Forma della richiesta, istruzioni e regola di decisione
+// collaboratore, comprese le chiuse, con la sigla di ogni cliente, e le sue
+// indicazioni personali (Impostazioni › Connettori) se ne ha scritte: solo allora
+// la richiesta le cita nei criteri e chiede anche se escludono l'impegno, così
+// senza indicazioni resta identica a quella validata. Forma della richiesta, istruzioni e regola di decisione
 // sono quelle validate con lo script di valutazione offline di Jev sul dataset
 // di prova (valuta-jev-associazioni.ts, fuori dal repository). Qualsiasi errore
 // degrada a «nessuna associazione e nessun evento escluso» per l'evento
@@ -41,6 +44,8 @@ export interface AnalisiEventi {
   associazioni: Map<string, string>;
   /** Eventi palesemente non lavorativi, da non proporre */
   nonLavorativi: Set<string>;
+  /** Eventi che le indicazioni del collaboratore chiedono di non proporre */
+  esclusiDalleIndicazioni: Set<string>;
 }
 
 export type EsitoJev =
@@ -66,24 +71,34 @@ const RICHIESTE_IN_PARALLELO = 4;
 const nessunaAnalisi = (): AnalisiEventi => ({
   associazioni: new Map(),
   nonLavorativi: new Set(),
+  esclusiDalleIndicazioni: new Set(),
 });
 
 /**
  * Una richiesta a Jev per ogni proposta della giornata `giorno` (YYYY-MM-DD),
- * al più `RICHIESTE_IN_PARALLELO` alla volta.
+ * al più `RICHIESTE_IN_PARALLELO` alla volta. `indicazioni` sono quelle
+ * personali del collaboratore; vuote, la richiesta non le menziona.
  */
 export async function analizzaEventiCalendario(
   proposte: readonly PropostaEvento[],
   offerte: readonly OffertaAssociabile[],
-  giorno: string
+  giorno: string,
+  indicazioni = ""
 ): Promise<AnalisiEventi> {
+  const note = indicazioni.trim();
   if (proposte.length === 0) return nessunaAnalisi();
 
   const simulata = process.env.E2E_TEST_MODE === "true";
   const modello = simulata
     ? "simulato-e2e"
     : process.env.JEV_MODEL?.trim() || MODELLO_PREDEFINITO;
-  const base = { modello, eventi: proposte.length, offerte: offerte.length };
+  const base = {
+    modello,
+    eventi: proposte.length,
+    offerte: offerte.length,
+    // Solo con indicazioni: senza, la riga di log resta quella di sempre.
+    indicazioni: note.length || undefined,
+  };
   const inizio = Date.now();
   const durataMs = () => Date.now() - inizio;
 
@@ -98,7 +113,7 @@ export async function analizzaEventiCalendario(
   }));
 
   if (simulata) {
-    const analisi = analisiSimulataE2e(proposteEsterne, offerte);
+    const analisi = analisiSimulataE2e(proposteEsterne, offerte, note);
     registraEsito("ok", { ...base, durataMs: durataMs(), ...conteggi(analisi) });
     return analisi;
   }
@@ -116,7 +131,7 @@ export async function analizzaEventiCalendario(
   const risultati = await inParallelo(proposteEsterne, RICHIESTE_IN_PARALLELO, (proposta) =>
     analizzaEvento(
       apiKey,
-      corpoRichiesta(modello, proposta, giorno, offerte, etichette)
+      corpoRichiesta(modello, proposta, giorno, offerte, etichette, note)
     )
   );
 
@@ -126,7 +141,7 @@ export async function analizzaEventiCalendario(
 
   risultati.forEach((risultato, indice) => {
     const eventoId = proposteEsterne[indice].eventoId;
-    const risposte = risultato.esito === "ok" ? risposteValide(risultato.dati) : null;
+    const risposte = risultato.esito === "ok" ? risposteValide(risultato.dati, note !== "") : null;
     // Un'etichetta che non è tra le opzioni è una risposta non valida.
     const offerta = risposte ? offertePerEtichetta.get(risposte.scelta) : undefined;
     if (!risposte || !offerta) {
@@ -136,6 +151,10 @@ export async function analizzaEventiCalendario(
     }
     if (risposte.nonLavorativo >= SOGLIA_PROBABILITA) {
       analisi.nonLavorativi.add(eventoId);
+      return;
+    }
+    if (risposte.esclusoDalleIndicazioni >= SOGLIA_PROBABILITA) {
+      analisi.esclusiDalleIndicazioni.add(eventoId);
       return;
     }
     if (
@@ -232,9 +251,12 @@ function corpoRichiesta(
   proposta: PropostaEvento,
   giorno: string,
   offerte: readonly OffertaAssociabile[],
-  etichette: Map<string, string>
+  etichette: Map<string, string>,
+  note: string
 ) {
   const clienti = [...new Set(offerte.map((o) => o.cliente.ragioneSociale))];
+  // Senza indicazioni ogni frase aggiunta è vuota: la richiesta resta quella validata.
+  const conNote = (frase: string) => (note ? frase : "");
 
   return {
     model: modello,
@@ -248,6 +270,7 @@ function corpoRichiesta(
         attendeeDomains: proposta.dominiPartecipanti,
         attendeeOrganizations: proposta.organizzazioniPartecipanti,
       },
+      ...(note ? { consultantNotes: note } : {}),
     },
     questions: {
       clientIdentified: {
@@ -269,7 +292,11 @@ function corpoRichiesta(
             "tech.frm.it belongs to the client whose acronym is frm). Or an attendee organization names a listed " +
             "client or one of its group companies (for example «Rossi IT Srl» for Rossi S.p.A.), " +
             "or the title or description explicitly names a listed client, even when only colleagues attend " +
-            "(for example «Preparazione workshop per Rossi»).",
+            "(for example «Preparazione workshop per Rossi»)." +
+            conNote(
+              " Or the consultant's notes map a word or acronym in the title or description to a listed " +
+                "client (for example the notes say «TS = TechSolutions» and the title contains TS)."
+            ),
           false:
             "No attendee domain or organization belongs to a listed client (they are missing, personal like " +
             "gmail.com, suppliers, partners or prospects not in the list) and neither the title nor the description " +
@@ -285,7 +312,12 @@ function corpoRichiesta(
           "tech.frm.it belongs to the client whose acronym is frm), and each organization to a client name " +
           "(for example «Rossi IT Srl» belongs to Rossi S.p.A.); when none matches, a client explicitly " +
           "named in the title or description identifies it. Use title and description to choose among offers " +
-          "of that client, and the event date to exclude offers created after the event.",
+          "of that client, and the event date to exclude offers created after the event." +
+          conNote(
+            " The consultant's notes are reliable: use them to recognize the client from acronyms or " +
+              "project names they mention, and to prefer the offer they say the consultant mainly works on " +
+              "when the event does not point to another offer."
+          ),
         criteria: Object.fromEntries(
           offerte.map((o) => [
             etichette.get(o.id)!,
@@ -305,6 +337,17 @@ function corpoRichiesta(
         instructions:
           "The calendar event is clearly not work-related (lunch, gym, medical appointment, personal errand)",
       },
+      ...(note
+        ? {
+            excludedByConsultant: {
+              type: "noul",
+              instructions:
+                "The consultant's notes explicitly ask not to propose this calendar event (for example " +
+                "the notes say not to propose meetings with a client and this event is with that client, " +
+                "or they name this kind of event as one to skip)",
+            },
+          }
+        : {}),
     },
   };
 }
@@ -378,28 +421,34 @@ async function erroreOpenRouter(
   }
 }
 
-/** Le tre risposte attese, o `null` se la forma non è quella di System One. */
-function risposteValide(dati: unknown) {
+/**
+ * Le risposte attese (tre, quattro con le indicazioni), o `null` se la forma
+ * non è quella di System One.
+ */
+function risposteValide(dati: unknown, conIndicazioni: boolean) {
   const risposte = (dati as {
     answers?: {
       clientIdentified?: { noul?: unknown };
       offer?: { choice?: unknown; confidence?: unknown };
       notWorkRelated?: { noul?: unknown };
+      excludedByConsultant?: { noul?: unknown };
     };
   } | null)?.answers;
   const clienteIdentificato = risposte?.clientIdentified?.noul;
   const scelta = risposte?.offer?.choice;
   const confidenza = risposte?.offer?.confidence;
   const nonLavorativo = risposte?.notWorkRelated?.noul;
+  const esclusoDalleIndicazioni = conIndicazioni ? risposte?.excludedByConsultant?.noul : 0;
   if (
     typeof clienteIdentificato !== "number" ||
     typeof scelta !== "string" ||
     typeof confidenza !== "number" ||
-    typeof nonLavorativo !== "number"
+    typeof nonLavorativo !== "number" ||
+    typeof esclusoDalleIndicazioni !== "number"
   ) {
     return null;
   }
-  return { clienteIdentificato, scelta, confidenza, nonLavorativo };
+  return { clienteIdentificato, scelta, confidenza, nonLavorativo, esclusoDalleIndicazioni };
 }
 
 /** Esegue `lavoro` su tutti gli elementi con al massimo `parallelismo` chiamate in volo. */
@@ -432,6 +481,7 @@ function conteggi(analisi: AnalisiConConteggi) {
     associazioniAlta: analisi.associazioni.size,
     associazioniBassa: analisi.associazioniBassa,
     nonLavorativi: analisi.nonLavorativi.size,
+    esclusiDalleIndicazioni: analisi.esclusiDalleIndicazioni.size || undefined,
   };
 }
 
@@ -470,16 +520,49 @@ const normalizza = (testo: string) => testo.toLowerCase().replace(/[^a-z0-9]/g, 
  *   o la ragione sociale del cliente, oppure se un dominio esterno degli
  *   invitati (prima del punto) compare nella ragione sociale;
  * - non precompilata (conteggiata bassa) se il titolo cita solo la descrizione dell'offerta.
+ *
+ * Delle indicazioni del collaboratore capisce due forme, una per riga:
+ * - «SIGLA = cliente»: un titolo che contiene la parola SIGLA precompila
+ *   l'offerta attiva del cliente la cui ragione sociale contiene «cliente»;
+ * - una riga con «non propor…» esclude gli impegni il cui titolo contiene un
+ *   testo tra «» della riga (es. «Non propormi gli impegni «Steering Rossi»»).
  */
 function analisiSimulataE2e(
   proposte: readonly PropostaEvento[],
-  offerte: readonly OffertaAssociabile[]
+  offerte: readonly OffertaAssociabile[],
+  note: string
 ): AnalisiConConteggi {
   const analisi: AnalisiConConteggi = { ...nessunaAnalisi(), associazioniBassa: 0 };
+  const righe = note.split("\n");
+  const esclusioni = righe
+    .filter((riga) => /non propor/i.test(riga))
+    .flatMap((riga) => [...riga.matchAll(/«([^«»]+)»/g)].map((m) => m[1].toLowerCase()));
+  const sigle = righe.flatMap((riga) => {
+    const m = riga.match(/^\s*([\p{L}\p{N}]+)\s*=\s*(.+?)\s*$/u);
+    return m ? [{ sigla: m[1].toLowerCase(), cliente: m[2].toLowerCase() }] : [];
+  });
 
   for (const proposta of proposte) {
     if (PAROLE_NON_LAVORATIVE.test(proposta.titolo)) {
       analisi.nonLavorativi.add(proposta.eventoId);
+      continue;
+    }
+
+    const titolo = proposta.titolo.toLowerCase();
+    if (esclusioni.some((testo) => titolo.includes(testo))) {
+      analisi.esclusiDalleIndicazioni.add(proposta.eventoId);
+      continue;
+    }
+
+    const paroleTitolo = new Set(titolo.split(/[^\p{L}\p{N}]+/u));
+    const daSigla = sigle
+      .filter(({ sigla }) => paroleTitolo.has(sigla))
+      .map(({ cliente }) =>
+        offerte.find((o) => o.attiva && o.cliente.ragioneSociale.toLowerCase().includes(cliente))
+      )
+      .find(Boolean);
+    if (daSigla) {
+      analisi.associazioni.set(proposta.eventoId, daSigla.id);
       continue;
     }
 

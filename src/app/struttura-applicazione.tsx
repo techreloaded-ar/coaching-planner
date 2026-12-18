@@ -28,7 +28,13 @@ export default async function StrutturaApplicazione({
     profilo.stato === "ATTIVO" ? await calendarioCollegato(profilo.collaboratore.id) : null;
 
   return (
-    <ProviderImpostazioni collegato={collegato} emailAccesso={sessione.email}>
+    <ProviderImpostazioni
+      collegato={collegato}
+      emailAccesso={sessione.email}
+      indicazioniProposte={
+        profilo.stato === "ATTIVO" ? (profilo.collaboratore.indicazioniProposteCalendario ?? "") : ""
+      }
+    >
       <SidebarApplicazione
         permessi={sessione.permessi}
         ruolo={sessione.ruolo}

@@ -725,3 +725,90 @@ test.describe("Incremento: ore e descrizione della proposta modificabili prima d
 		await expect(righe.filter({ hasText: descrizioneCoaching })).toContainText("1,25 h");
 	});
 });
+
+/** Indicazioni personali per le proposte, sotto il calendario collegato nelle Impostazioni. */
+function indicazioniProposte(page: Page) {
+	return connettoreCalendario(page).getByRole("group", { name: "Indicazioni per le proposte", exact: true });
+}
+
+/** Scrive e salva le indicazioni dalla categoria Connettori, a calendario collegato. */
+async function salvaIndicazioni(page: Page, testo: string): Promise<void> {
+	await apriImpostazioni(page);
+	await apriCategoriaImpostazioni(page, "Connettori");
+	await indicazioniProposte(page).getByRole("textbox", { name: "Indicazioni per le proposte" }).fill(testo);
+	await indicazioniProposte(page).getByRole("button", { name: "Salva", exact: true }).click();
+	await expect(indicazioniProposte(page).getByRole("status")).toHaveText("✓ Salvate");
+}
+
+test.describe("Indicazioni personali per le proposte dal calendario", () => {
+	test("si scrivono sotto il calendario collegato e restano salvate anche scollegandolo", async ({
+		page,
+		factory,
+	}) => {
+		const collaboratore = await factory.createCollaboratore();
+		await collegaCalendarioSimulato(page, collaboratore.utente.email, { eventi: [] });
+		await accediComeCollaboratore(page, collaboratore.utente.email);
+
+		await salvaIndicazioni(page, "TS = TechSolutions");
+		const campo = indicazioniProposte(page).getByRole("textbox", { name: "Indicazioni per le proposte" });
+		await expect(indicazioniProposte(page)).toContainText("18 / 1000");
+		await expect(indicazioniProposte(page).getByRole("button", { name: "Salva", exact: true })).toBeDisabled();
+		// L'impostazione parla a chi non è tecnico: niente Jev né AI.
+		await expect(modaleImpostazioni(page)).not.toContainText(/Jev|\bAI\b|intelligenza artificiale/);
+
+		await page.reload();
+		await apriImpostazioni(page);
+		await apriCategoriaImpostazioni(page, "Connettori");
+		await expect(campo).toHaveValue("TS = TechSolutions");
+
+		// Scollegato il calendario le indicazioni non si vedono, ma ricompaiono al nuovo collegamento.
+		await connettoreCalendario(page).getByRole("button", { name: "Scollega" }).click();
+		await expect(connettoreCalendario(page)).toContainText("Calendario Google non collegato");
+		await expect(indicazioniProposte(page)).toHaveCount(0);
+
+		await collegaCalendarioSimulato(page, collaboratore.utente.email, { eventi: [] });
+		await page.reload();
+		await apriImpostazioni(page);
+		await apriCategoriaImpostazioni(page, "Connettori");
+		await expect(campo).toHaveValue("TS = TechSolutions");
+	});
+
+	test("guidano l'abbinamento e gli impegni esclusi restano a portata di mano", async ({
+		page,
+		factory,
+	}) => {
+		const data = dataNelMese(MESE, 18);
+		const collaboratore = await factory.createCollaboratore();
+		const abilitata = await factory.createClienteConOfferta();
+		await factory.createAbilitazioneOfferta({ collaboratore, offerta: abilitata.offerta });
+		await collegaCalendarioSimulato(page, collaboratore.utente.email, {
+			eventi: [
+				eventoDelGiorno(data, "ev-sigla", "Sync ZQX", "07:00", 60),
+				eventoDelGiorno(data, "ev-escluso", "Steering da saltare", "09:00", 60),
+			],
+		});
+		await accediComeCollaboratore(page, collaboratore.utente.email);
+		await salvaIndicazioni(
+			page,
+			`ZQX = ${abilitata.cliente.ragioneSociale}\nNon propormi gli impegni «Steering da saltare»`,
+		);
+
+		await page.goto(`/attivita/${data}?mese=${MESE}`);
+		await apriProposte(page, 1);
+		await expect(proposta(page, "Sync ZQX")).toContainText(abilitata.cliente.ragioneSociale);
+		await expect(proposta(page, "Steering da saltare")).toHaveCount(0);
+
+		const nonProposti = page.getByRole("button", {
+			name: "1 impegno non proposto per le tue indicazioni · Mostra",
+			exact: true,
+		});
+		await nonProposti.click();
+		const escluso = page.getByRole("listitem", { name: "Impegno non proposto Steering da saltare" });
+		await expect(escluso).toBeVisible();
+		await escluso.getByRole("button", { name: "Proponilo comunque" }).click();
+
+		await expect(titoloProposte(page, 2)).toBeVisible();
+		await expect(proposta(page, "Steering da saltare")).toContainText("Cliente e offerta da scegliere");
+		await expect(page.getByRole("button", { name: /impegn[oi] non propost/ })).toHaveCount(0);
+	});
+});

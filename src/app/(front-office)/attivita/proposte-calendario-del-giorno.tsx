@@ -41,6 +41,8 @@ interface ProposteCalendarioDelGiorno {
   data: string;
   stato: ProposteCalendarioGiornata["stato"];
   proposte: PropostaCalendarioClient[];
+  /** Impegni esclusi dalle indicazioni del collaboratore, visibili a richiesta. */
+  nonProposte: PropostaCalendarioClient[];
   pannelloAperto: boolean;
   /** Ritocchi per id evento. */
   ritocchi: Record<string, RitocchiProposta>;
@@ -93,10 +95,13 @@ export type StatoProposteCalendario = ProposteCalendarioGiornata["stato"] | "CAR
 export interface LetturaProposteCalendario {
   stato: StatoProposteCalendario;
   proposte: PropostaCalendarioClient[];
+  nonProposte: PropostaCalendarioClient[];
   pannelloAperto: boolean;
   ritocchi: Record<string, RitocchiProposta>;
   /** Toglie una proposta gestita (confermata, salvata dal form o rifiutata). */
   rimuovi(eventoId: string): void;
+  /** Porta tra le proposte un impegno escluso dalle indicazioni e apre l'elenco. */
+  proponiComunque(eventoId: string): void;
   impostaPannelloAperto(aperto: boolean): void;
   /** Registra il testo scritto nel campo ore o descrizione di una proposta. */
   ritocca(eventoId: string, campo: keyof RitocchiProposta, testo: string): void;
@@ -125,8 +130,11 @@ export function useProposteCalendario(
   useEffect(() => {
     if (!calendarioCollegato || giaLette) return;
     const controller = new AbortController();
-    const esito = (stato: ProposteCalendarioGiornata["stato"], proposte: PropostaCalendarioClient[]) =>
-      imposta({ data, stato, proposte, pannelloAperto: false, ritocchi: {} });
+    const esito = (
+      stato: ProposteCalendarioGiornata["stato"],
+      proposte: PropostaCalendarioClient[],
+      nonProposte: PropostaCalendarioClient[] = []
+    ) => imposta({ data, stato, proposte, nonProposte, pannelloAperto: false, ritocchi: {} });
 
     fetch(`/api/attivita/proposte-calendario?data=${encodeURIComponent(data)}`, {
       headers: { Accept: "application/json" },
@@ -136,7 +144,7 @@ export function useProposteCalendario(
       .then(async (risposta) => {
         if (!risposta.ok) throw new Error(`HTTP ${risposta.status}`);
         const dati = (await risposta.json()) as ProposteCalendarioGiornata;
-        esito(dati.stato, dati.proposte);
+        esito(dati.stato, dati.proposte, dati.nonProposte);
       })
       .catch(() => {
         if (!controller.signal.aborted) esito("ERRORE", []);
@@ -151,6 +159,21 @@ export function useProposteCalendario(
         ...correnti,
         proposte: correnti.proposte.filter((p) => p.eventoId !== eventoId),
       })),
+    [aggiorna, data]
+  );
+
+  const proponiComunque = useCallback(
+    (eventoId: string) =>
+      aggiorna(data, (correnti) => {
+        const impegno = correnti.nonProposte.find((p) => p.eventoId === eventoId);
+        if (!impegno) return correnti;
+        return {
+          ...correnti,
+          proposte: [...correnti.proposte, impegno].sort((a, b) => a.inizio.localeCompare(b.inizio)),
+          nonProposte: correnti.nonProposte.filter((p) => p.eventoId !== eventoId),
+          pannelloAperto: true,
+        };
+      }),
     [aggiorna, data]
   );
 
@@ -174,9 +197,11 @@ export function useProposteCalendario(
   return {
     stato: !calendarioCollegato ? "NON_COLLEGATO" : (delGiorno?.stato ?? "CARICAMENTO"),
     proposte: delGiorno?.proposte ?? [],
+    nonProposte: delGiorno?.nonProposte ?? [],
     pannelloAperto: delGiorno?.pannelloAperto ?? false,
     ritocchi: delGiorno?.ritocchi ?? {},
     rimuovi,
+    proponiComunque,
     impostaPannelloAperto,
     ritocca,
   };

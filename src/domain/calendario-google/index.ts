@@ -40,6 +40,9 @@ export const FUSO_GIORNATA = "Europe/Rome";
 
 export const TITOLO_EVENTO_SENZA_TITOLO = "(Senza titolo)";
 
+/** Lunghezza massima delle indicazioni personali per le proposte dal calendario. */
+export const LUNGHEZZA_MASSIMA_INDICAZIONI_PROPOSTE = 1000;
+
 const ORE_MASSIME_RIGA = 24;
 
 const formattatoreGiorno = new Intl.DateTimeFormat("en-CA", {

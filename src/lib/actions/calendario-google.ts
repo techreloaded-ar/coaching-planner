@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { richiediCollaboratoreCorrente } from "@/lib/dal";
+import { LUNGHEZZA_MASSIMA_INDICAZIONI_PROPOSTE } from "@/domain/calendario-google";
 
 /**
  * Scollega il calendario Google del collaboratore corrente rimuovendo il token
@@ -19,6 +20,38 @@ export async function scollegaCalendarioGoogle(): Promise<void> {
   // Lo stato del connettore arriva alla modale Impostazioni dalla struttura
   // dell'applicazione, comune a tutte le aree: si rinnova dal layout radice.
   revalidatePath("/", "layout");
+}
+
+/**
+ * Salva le indicazioni personali del collaboratore corrente per le proposte
+ * dal calendario. Spazi iniziali e finali sono tolti; un testo vuoto le cancella.
+ */
+export async function salvaIndicazioniProposteCalendario(
+  indicazioni: string
+): Promise<{ success: boolean; error?: string }> {
+  const collaboratore = await richiediCollaboratoreCorrente();
+  if (!collaboratore) {
+    return { success: false, error: "Profilo collaboratore non operativo" };
+  }
+  if (typeof indicazioni !== "string") {
+    return { success: false, error: "Indicazioni non valide" };
+  }
+  const testo = indicazioni.trim();
+  if (testo.length > LUNGHEZZA_MASSIMA_INDICAZIONI_PROPOSTE) {
+    return {
+      success: false,
+      error: `Le indicazioni possono avere al massimo ${LUNGHEZZA_MASSIMA_INDICAZIONI_PROPOSTE} caratteri`,
+    };
+  }
+
+  await db.collaboratore.update({
+    where: { id: collaboratore.id },
+    data: { indicazioniProposteCalendario: testo || null },
+  });
+
+  // Come per lo scollegamento: la modale riceve il valore dalla struttura comune.
+  revalidatePath("/", "layout");
+  return { success: true };
 }
 
 /**
