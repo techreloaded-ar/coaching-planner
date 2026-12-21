@@ -1,5 +1,6 @@
 import { richiediPermesso } from "@/lib/dal";
 import { elencaClientiSelezionabili } from "@/lib/clienti";
+import { proponiCodiceOfferta } from "@/lib/codice-offerta";
 import { leggiFiltriElencoOfferte, type ParametriElencoOfferte } from "@/lib/elenco-offerte";
 import OffertaForm from "../../anagrafiche/clienti/[id]/offerte/offerta-form";
 
@@ -8,7 +9,10 @@ export default async function NuovaOffertaDaOffertePage({
 }: { searchParams: Promise<ParametriElencoOfferte> }) {
   await richiediPermesso("GESTIRE_OFFERTE");
 
-  const clienti = await elencaClientiSelezionabili();
+  const [clienti, codiceProposto] = await Promise.all([
+    elencaClientiSelezionabili(),
+    proponiCodiceOfferta(),
+  ]);
 
   return (
     <OffertaForm
@@ -17,6 +21,7 @@ export default async function NuovaOffertaDaOffertePage({
         ragioneSociale: cliente.ragioneSociale,
       }))}
       origine="offerte"
+      codiceProposto={codiceProposto}
       filtriElenco={leggiFiltriElencoOfferte(await searchParams)}
     />
   );

@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { richiediPermesso } from "@/lib/dal";
 import { clientePerId } from "@/lib/clienti";
+import { proponiCodiceOfferta } from "@/lib/codice-offerta";
 import OffertaForm from "../offerta-form";
 
 interface NuovaOffertaPageProps {
@@ -11,7 +12,10 @@ export default async function NuovaOffertaPage({ params }: NuovaOffertaPageProps
   await richiediPermesso("GESTIRE_OFFERTE");
 
   const { id } = await params;
-  const cliente = await clientePerId(id);
+  const [cliente, codiceProposto] = await Promise.all([
+    clientePerId(id),
+    proponiCodiceOfferta(),
+  ]);
 
   if (!cliente) {
     notFound();
@@ -23,6 +27,7 @@ export default async function NuovaOffertaPage({ params }: NuovaOffertaPageProps
         id: cliente.id,
         ragioneSociale: cliente.ragioneSociale,
       }}
+      codiceProposto={codiceProposto}
     />
   );
 }

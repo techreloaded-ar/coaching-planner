@@ -46,6 +46,38 @@ test.describe("Anagrafica offerte", () => {
 		await expect(page).toHaveURL(/\/offerte\/nuova$/);
 	});
 
+	test("codice progressivo proposto e ricontrollato al salvataggio", async ({
+		page,
+		factory,
+	}) => {
+		await apriClienteProprio(page, factory);
+		await page.getByRole("link", { name: "Nuova offerta" }).click();
+		await page.waitForURL(/\/offerte\/nuova$/);
+
+		const campoCodice = page.getByLabel("Codice");
+		await expect(campoCodice).toHaveValue(/^OFF-\d{4}\.\d{3,}$/);
+		const proposto = await campoCodice.inputValue();
+		const numeroProposto = proposto.split(".")[1];
+
+		// Un collega usa lo stesso numero mentre il form è aperto.
+		await factory.createOfferta({ codice: proposto });
+
+		await campoCodice.fill(`${proposto}-BIS`);
+		await page.getByLabel("Descrizione").fill("Offerta con progressivo");
+		await page.getByLabel("Tariffa giornaliera").fill("650,00");
+		await page.getByLabel("Giorni previsti").fill("5");
+		await page.getByRole("button", { name: "Crea offerta" }).click();
+
+		const conferma = page.getByText(
+			new RegExp(
+				`^Offerta creata con codice OFF-\\d{4}\\.\\d{3,}-BIS \\(il numero ${numeroProposto} era già stato usato nel frattempo\\)$`,
+			),
+		);
+		await expect(conferma).toBeVisible();
+		const assegnato = /OFF-\d{4}\.(\d+)-BIS/.exec((await conferma.textContent()) ?? "");
+		expect(Number(assegnato?.[1])).toBeGreaterThan(Number(numeroProposto));
+	});
+
 	test("codice duplicato per lo stesso cliente rifiutato con messaggio sul campo", async ({
 		page,
 		factory,

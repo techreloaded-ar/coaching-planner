@@ -22,6 +22,8 @@ import {
 import { leggiNoteDaForm, leggiTestoFacoltativoDaForm } from "@/domain/anagrafiche/note";
 import { leggiFiltriElencoOfferteDaForm, parametriFiltroOfferte } from "@/lib/elenco-offerte";
 import { urlPosizioneElenco } from "@/lib/paginazione";
+import { creaOffertaConCodiceProgressivo } from "@/lib/codice-offerta";
+import type { EsitoCodiceProgressivo } from "@/domain/anagrafiche/codice-progressivo-offerta";
 
 export interface StatoActionOfferta {
   errori: ErroriValidazioneOfferta;
@@ -119,6 +121,20 @@ function isPrismaUniqueConstraintError(error: unknown): boolean {
     : false;
 }
 
+/**
+ * Parametri dell'esito di creazione: se il progressivo è stato cambiato al
+ * salvataggio, il messaggio di conferma riporta il codice assegnato.
+ */
+function parametriEsitoCreazione(esito: EsitoCodiceProgressivo): Record<string, string> {
+  return esito.numeroOccupato
+    ? {
+        esito: "offerta-creata",
+        codiceAssegnato: esito.codice,
+        numeroOccupato: esito.numeroOccupato,
+      }
+    : { esito: "offerta-creata" };
+}
+
 export async function creaOfferta(
   _prevState: StatoActionOfferta,
   formData: FormData
@@ -145,19 +161,18 @@ export async function creaOfferta(
     return { errori };
   }
 
+  let esitoCodice: EsitoCodiceProgressivo;
   try {
-    await db.offerta.create({
-      data: {
-        clienteId,
-        codice: dati.codice,
-        descrizione: dati.descrizione,
-        ...valoriFacoltativi(dati),
-        ...condizioniTrasferta(dati),
-        numeroOrdine: leggiTestoFacoltativoDaForm(formData, "numeroOrdine"),
-        accountAgileReloaded: leggiTestoFacoltativoDaForm(formData, "accountAgileReloaded"),
-        note: leggiNoteDaForm(formData),
-        attiva: true,
-      },
+    esitoCodice = await creaOffertaConCodiceProgressivo({
+      clienteId,
+      codice: dati.codice,
+      descrizione: dati.descrizione,
+      ...valoriFacoltativi(dati),
+      ...condizioniTrasferta(dati),
+      numeroOrdine: leggiTestoFacoltativoDaForm(formData, "numeroOrdine"),
+      accountAgileReloaded: leggiTestoFacoltativoDaForm(formData, "accountAgileReloaded"),
+      note: leggiNoteDaForm(formData),
+      attiva: true,
     });
   } catch (error) {
     if (isPrismaUniqueConstraintError(error)) {
@@ -173,12 +188,14 @@ export async function creaOfferta(
     revalidatePath("/offerte");
     const filtri = leggiFiltriElencoOfferteDaForm(formData);
     redirect(urlPosizioneElenco("/offerte", filtri, {
-      esito: "offerta-creata",
+      ...parametriEsitoCreazione(esitoCodice),
       ...parametriFiltroOfferte(filtri.soloDaPresidiare),
     }));
   }
 
-  redirect(`/anagrafiche/clienti/${clienteId}?esito=offerta-creata`);
+  redirect(
+    `/anagrafiche/clienti/${clienteId}?${new URLSearchParams(parametriEsitoCreazione(esitoCodice))}`,
+  );
 }
 
 export async function aggiornaOfferta(

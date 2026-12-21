@@ -4,11 +4,16 @@ import { richiediPermesso } from "@/lib/dal";
 import { clientePerId } from "@/lib/clienti";
 import { elencaOffertePerClienteConAvanzamento } from "@/lib/offerte";
 import { ChipStatoCliente, NoteAnagrafica } from "@/components";
+import { messaggioOffertaCreata } from "@/domain/anagrafiche/codice-progressivo-offerta";
 import OfferteClienteTabella from "./offerte-cliente-tabella";
 
 interface DettaglioClientePageProps {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ esito?: string }>;
+  searchParams: Promise<{
+    esito?: string;
+    codiceAssegnato?: string;
+    numeroOccupato?: string;
+  }>;
 }
 
 export default async function DettaglioClientePage({
@@ -26,7 +31,7 @@ export default async function DettaglioClientePage({
 
   const offerte = await elencaOffertePerClienteConAvanzamento(cliente.id);
   const offerteAttive = offerte.filter((offerta) => offerta.attiva).length;
-  const { esito } = await searchParams;
+  const { esito, codiceAssegnato, numeroOccupato } = await searchParams;
 
   const sede = [
     cliente.indirizzo,
@@ -39,7 +44,7 @@ export default async function DettaglioClientePage({
 
   const messaggioEsito =
     esito === "offerta-creata"
-      ? "Offerta creata correttamente"
+      ? messaggioOffertaCreata(codiceAssegnato, numeroOccupato)
       : esito === "offerta-salvata"
         ? "Modifiche all'offerta salvate"
         : esito === "offerta-disattivata"

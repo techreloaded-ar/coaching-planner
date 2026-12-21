@@ -7,8 +7,13 @@ const mockOfferta = vi.hoisted(() => ({
 	update: vi.fn(),
 }));
 
+const { mockExecuteRaw, mockTransaction } = vi.hoisted(() => ({
+	mockExecuteRaw: vi.fn(),
+	mockTransaction: vi.fn(),
+}));
+
 vi.mock("@/lib/db", () => ({
-	db: { offerta: mockOfferta },
+	db: { offerta: mockOfferta, $transaction: mockTransaction },
 }));
 
 const { mockRichiediPermessoApi, mockRichiediAlmenoUnPermessoApi } = vi.hoisted(() => ({
@@ -119,6 +124,89 @@ describe("Server Actions offerte", () => {
 		});
 		mockOfferta.create.mockResolvedValue(undefined);
 		mockOfferta.update.mockResolvedValue(undefined);
+		mockOfferta.findMany.mockResolvedValue([]);
+		mockExecuteRaw.mockResolvedValue(0);
+		mockTransaction.mockImplementation(
+			async (fn: (tx: unknown) => Promise<unknown>) =>
+				fn({ offerta: mockOfferta, $executeRaw: mockExecuteRaw }),
+		);
+	});
+
+	function formNuovaOffertaProgressiva(codice: string): FormData {
+		const formData = new FormData();
+		formData.set("clienteId", "cli-1");
+		formData.set("codice", codice);
+		formData.set("descrizione", "Coaching");
+		formData.set("tariffaGiornaliera", "650,00");
+		formData.set("giorniPrevisti", "5");
+		formData.set("gestioneTrasferta", "INCLUSA");
+		return formData;
+	}
+
+	it("salva il codice progressivo libero così com'è, sotto lock", async () => {
+		mockOfferta.findMany.mockResolvedValue([{ codice: "OFF-2026.975" }]);
+
+		await creaOfferta({ errori: {} }, formNuovaOffertaProgressiva("off-2026.976"));
+
+		expect(mockExecuteRaw).toHaveBeenCalledTimes(1);
+		expect(mockOfferta.findMany).toHaveBeenCalledWith({
+			where: { codice: { startsWith: "OFF-", mode: "insensitive" } },
+			select: { codice: true },
+		});
+		expect(mockOfferta.create).toHaveBeenCalledWith({
+			data: expect.objectContaining({ codice: "OFF-2026.976" }),
+		});
+		expect(mockRedirect).toHaveBeenCalledWith(
+			"/anagrafiche/clienti/cli-1?esito=offerta-creata",
+		);
+	});
+
+	it("se il numero è stato usato nel frattempo passa al successivo, conserva il testo e lo segnala", async () => {
+		const annoInCorso = Number(
+			new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome", year: "numeric" }).format(new Date()),
+		);
+		mockOfferta.findMany.mockResolvedValue([
+			{ codice: "OFF-2026.975" },
+			{ codice: "OFF-2026.976" },
+		]);
+
+		await creaOfferta({ errori: {} }, formNuovaOffertaProgressiva("OFF-2026.976-BIS"));
+
+		const atteso = `OFF-${annoInCorso}.977-BIS`;
+		expect(mockOfferta.create).toHaveBeenCalledWith({
+			data: expect.objectContaining({ codice: atteso }),
+		});
+		expect(mockRedirect).toHaveBeenCalledWith(
+			`/anagrafiche/clienti/cli-1?${new URLSearchParams({
+				esito: "offerta-creata",
+				codiceAssegnato: atteso,
+				numeroOccupato: "976",
+			})}`,
+		);
+	});
+
+	it("con origine=offerte porta il codice assegnato nell'elenco", async () => {
+		mockOfferta.findMany.mockResolvedValue([{ codice: "OFF-2026.976" }]);
+		const formData = formNuovaOffertaProgressiva("OFF-2026.976");
+		formData.set("origine", "offerte");
+
+		await creaOfferta({ errori: {} }, formData);
+
+		const url = String(mockRedirect.mock.calls[0][0]);
+		expect(url.startsWith("/offerte?")).toBe(true);
+		const parametri = new URL(url, "http://localhost").searchParams;
+		expect(parametri.get("esito")).toBe("offerta-creata");
+		expect(parametri.get("codiceAssegnato")).toMatch(/^OFF-\d{4}\.977$/);
+		expect(parametri.get("numeroOccupato")).toBe("976");
+	});
+
+	it("i codici in altri formati non passano dalla transazione del progressivo", async () => {
+		await creaOfferta({ errori: {} }, formNuovaOffertaProgressiva("TS-2026-01"));
+
+		expect(mockTransaction).not.toHaveBeenCalled();
+		expect(mockOfferta.create).toHaveBeenCalledWith({
+			data: expect.objectContaining({ codice: "TS-2026-01" }),
+		});
 	});
 
 	it("con dati invalidi non scrive a DB e restituisce gli errori", async () => {
