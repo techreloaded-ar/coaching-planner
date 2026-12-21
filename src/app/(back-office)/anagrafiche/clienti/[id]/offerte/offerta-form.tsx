@@ -66,6 +66,11 @@ interface OffertaFormProps {
    */
   origine?: string;
   filtriElenco?: FiltriElencoOfferte;
+  /**
+   * Codice progressivo `OFF-AAAA.nnn` proposto in creazione: precompila il
+   * campo Codice, che resta modificabile e viene ricontrollato al salvataggio.
+   */
+  codiceProposto?: string;
 }
 
 const statoIniziale: StatoActionOfferta = { errori: {} };
@@ -76,6 +81,7 @@ export default function OffertaForm({
   offerta,
   origine,
   filtriElenco,
+  codiceProposto,
 }: OffertaFormProps) {
   const inModifica = !!offerta;
   const [stato, azione] = useActionState(
@@ -217,8 +223,8 @@ export default function OffertaForm({
             <Campo
               label="Codice"
               name="codice"
-              placeholder="Es. OFF-2026-001"
-              defaultValue={valoreIniziale("codice", offerta?.codice ?? "")}
+              placeholder="Es. OFF-2026.001"
+              defaultValue={valoreIniziale("codice", offerta?.codice ?? codiceProposto ?? "")}
               errore={stato.errori.codice}
               obbligatorio
               uppercase

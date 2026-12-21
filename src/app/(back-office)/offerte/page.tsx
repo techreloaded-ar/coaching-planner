@@ -3,12 +3,15 @@ import { richiediPermesso } from "@/lib/dal";
 import { elencaOfferteConAvanzamentoPaginate } from "@/lib/offerte";
 import { leggiFiltriElencoOfferte, parametriFiltroOfferte, type ParametriElencoOfferte } from "@/lib/elenco-offerte";
 import { urlPosizioneElenco } from "@/lib/paginazione";
+import { messaggioOffertaCreata } from "@/domain/anagrafiche/codice-progressivo-offerta";
 import OfferteTabella from "./offerte-tabella";
 
 interface OffertePageProps {
   searchParams: Promise<ParametriElencoOfferte & {
     esito?: string | string[];
     offertaEspansaId?: string | string[];
+    codiceAssegnato?: string | string[];
+    numeroOccupato?: string | string[];
   }>;
 }
 
@@ -16,11 +19,18 @@ function primoParametro(parametro?: string | string[]): string | undefined {
   return Array.isArray(parametro) ? parametro[0] : parametro;
 }
 
-/** Messaggio del banner verde di esito in base al parametro `esito`. */
-function messaggioPerEsito(esito?: string): string | null {
+/**
+ * Messaggio del banner verde di esito in base al parametro `esito`; per la
+ * creazione riporta il codice assegnato se il progressivo è stato cambiato.
+ */
+function messaggioPerEsito(
+  esito?: string,
+  codiceAssegnato?: string,
+  numeroOccupato?: string,
+): string | null {
   switch (esito) {
     case "offerta-creata":
-      return "Offerta creata correttamente";
+      return messaggioOffertaCreata(codiceAssegnato, numeroOccupato);
     case "offerta-salvata":
       return "Modifiche all'offerta salvate";
     case "offerta-eliminata":
@@ -35,10 +45,14 @@ function messaggioPerEsito(esito?: string): string | null {
 export default async function OffertePage({ searchParams }: OffertePageProps) {
   await richiediPermesso("GESTIRE_OFFERTE");
   const parametri = await searchParams;
-  const { esito, offertaEspansaId } = parametri;
+  const { esito, offertaEspansaId, codiceAssegnato, numeroOccupato } = parametri;
   const filtri = leggiFiltriElencoOfferte(parametri);
   const elenco = await elencaOfferteConAvanzamentoPaginate(filtri);
-  const messaggioEsito = messaggioPerEsito(primoParametro(esito));
+  const messaggioEsito = messaggioPerEsito(
+    primoParametro(esito),
+    primoParametro(codiceAssegnato),
+    primoParametro(numeroOccupato),
+  );
   const offertaEspansaIdIniziale = primoParametro(offertaEspansaId);
 
   return (
