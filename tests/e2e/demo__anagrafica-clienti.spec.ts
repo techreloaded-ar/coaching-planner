@@ -21,6 +21,8 @@ test.use({
 
 test.describe("US-007 Demo", () => {
 	test("ciclo di vita cliente: crea → modifica con note → prima offerta", async ({ page }) => {
+		// Scenario lungo con slowMo e video: stesso margine degli altri demo.
+		test.setTimeout(60_000);
 		await accediAlBackOfficeComeAdmin(page);
 
 		await expect(avatarUtente(page, "Stefano Leli")).toBeVisible();
