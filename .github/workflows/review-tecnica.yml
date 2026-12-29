@@ -41,7 +41,8 @@ jobs:
         env:
           RAMO_BASE: ${{ github.event.pull_request.base.ref }}
         run: |
-          # Le regole vengono dal ramo base, così una PR non può cambiare i criteri con cui è giudicata.
+          # REVIEW.md viene dal ramo base: modificarlo in una PR non cambia la review di quella PR.
+          # Non protegge da chi modifica questo workflow: con pull_request vale la versione della PR.
           if git cat-file -e "origin/${RAMO_BASE}:REVIEW.md" 2>/dev/null; then
             git show "origin/${RAMO_BASE}:REVIEW.md" > REVIEW.md
           elif [ -f REVIEW.md ]; then
@@ -90,9 +91,11 @@ jobs:
               `confirmed: true`, su una riga modificata dalla PR. Inizia il testo con **Important** o
               **Nit**, poi spiega scenario, conseguenza e correzione proposta.
             - Se la riga non fa parte delle modifiche, riporta il problema nel riepilogo con `file:riga`.
-            - Alla fine pubblica sempre un solo riepilogo con
-              `gh pr comment ${{ github.event.pull_request.number }} --body "..."`: commit esaminato,
-              numero di Important e di Nit, e che cosa non hai potuto verificare. Se non ci sono problemi,
-              scrivilo.
+            - Alla fine pubblica sempre un solo riepilogo: commit esaminato, numero di Important e di Nit,
+              e che cosa non hai potuto verificare. Se non ci sono problemi, scrivilo. Usa un solo comando
+              di questa forma, con il delimitatore tra apici, altrimenti la shell interpreta i backtick:
+              gh pr comment ${{ github.event.pull_request.number }} --body-file - <<'FINE_RIEPILOGO'
+              testo del riepilogo
+              FINE_RIEPILOGO
 
             Non approvare e non bloccare la PR: la decisione resta a una persona.
