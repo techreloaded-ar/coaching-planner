@@ -12,6 +12,7 @@ import { assisteConAI } from "./ai";
 import { operazioni } from "./decisioni";
 import type { Decisione, Giornata, Piano, RigaAnteprima } from "./types";
 import { appendiNote } from "./senza-codice";
+import { motivoBloccoReset } from "@/domain/emissione-fatture";
 
 function json(value: unknown): Prisma.InputJsonValue { return JSON.parse(JSON.stringify(value)); }
 
@@ -79,6 +80,8 @@ export async function applicaAnteprima(id: string, revisione: string, decisioni:
       if (piano.righe.some((r) => ["VERIFICARE", "NON_IMPORTABILE", "SCOMPARSA"].includes(r.stato) && !ops.some((o) => o.riga.chiave === r.chiave))) throw new ErroreImporter("Prima del reset decidi anche tutte le righe da verificare o non importabili.");
       if (!ops.some((o) => o.azione === "NUOVA")) throw new ErroreImporter("Reset annullato: nessuna giornata da importare.");
       if (!archivio.utenti.some((u) => u.ruolo === "AMMINISTRATORE") && !piano.anagrafiche.coach.some((c) => c.ruolo === "AMMINISTRATORE")) throw new ErroreImporter("Reset annullato: configura IMPORTER_EMAIL_AMMINISTRATORI con almeno un coach del foglio, per mantenere l’accesso amministrativo.");
+      const bloccoReset = motivoBloccoReset(await tx.fatturaEmissione.count());
+      if (bloccoReset) throw new ErroreImporter(bloccoReset);
       await azzera(tx);
       // Le altre anteprime non sono più applicabili.
       await tx.importazioneLegacy.updateMany({ where: { id: { not: id }, stato: { not: "COMPLETATA" } }, data: { stato: "SUPERATA" } });

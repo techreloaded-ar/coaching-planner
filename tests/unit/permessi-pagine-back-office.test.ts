@@ -24,6 +24,7 @@ const PERMESSO_PER_PREFISSO: ReadonlyArray<readonly [string, Permesso]> = [
   ["offerte/", "GESTIRE_OFFERTE"],
   ["report/avanzamento-offerte/", "GESTIRE_OFFERTE"],
   ["report/fatturazione-clienti/", "CONSULTARE_REPORT_FATTURAZIONE_CLIENTI"],
+  ["report/emissione-fatture/", "GESTIRE_EMISSIONE_FATTURE"],
   [
     "report/fatturazione-collaboratori/",
     "CONSULTARE_REPORT_FATTURAZIONE_COLLABORATORI",

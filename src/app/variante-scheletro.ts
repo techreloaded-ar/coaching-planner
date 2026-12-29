@@ -29,6 +29,7 @@ const PERCORSI_ELENCO: ReadonlySet<string> = new Set([
 
 const PERCORSI_REPORT: ReadonlySet<string> = new Set([
   "/report/fatturazione-clienti",
+  "/report/emissione-fatture",
   "/report/fatturazione-collaboratori",
   "/report/marginalita",
 ]);

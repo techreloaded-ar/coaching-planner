@@ -203,6 +203,8 @@ non possono condividere un'email. I periodi vengono ordinati prima di importarli
   le attività storiche. L'accesso amministratore non viene disattivato.
 - Il reset conserva gli utenti amministratori, account OAuth e sessioni; ricrea
   i dati applicativi e gli eventuali loro profili collaboratore dal foglio.
+  Se in «Emissione fatture» ci sono fatture o note di credito il reset si ferma
+  con un messaggio, senza modificare nulla: vanno prima eliminate da lì.
 - L'incrementale propone anche aggiornamenti di periodi e stato dei coach
   presenti nel foglio. Non elimina utenti manuali assenti dal foglio.
 - Il vecchio formato senza DAL_MESE conserva la tariffa iniziale configurata;

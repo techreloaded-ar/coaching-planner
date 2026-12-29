@@ -52,7 +52,7 @@ async function verificaDatasetReport(
   const offertaAttesa = clienteAtteso.perOfferta[0];
 
   await expect(
-    page.getByRole("heading", { name: "Importi da fatturare per cliente" }),
+    page.getByRole("heading", { name: "Anteprima fatture" }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Mese precedente", exact: true }),

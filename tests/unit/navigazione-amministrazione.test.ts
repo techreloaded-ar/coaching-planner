@@ -34,13 +34,13 @@ describe("gruppiAmministrazioneVisibili", () => {
     expect(senzaIcone(gruppi)).toEqual([
       {
         titolo: "Reportistica",
-        voci: [{ href: "/report/fatturazione-clienti", etichetta: "Fatturazione clienti" }],
+        voci: [{ href: "/report/fatturazione-clienti", etichetta: "Anteprima fatture" }],
       },
     ]);
     expect(gruppi.map((gruppo) => gruppo.titolo)).not.toContain("Anagrafica");
   });
 
-  it("all'amministratore mostra gli 8 link di amministrazione nell'ordine attuale", () => {
+  it("all'amministratore mostra i 9 link di amministrazione nell'ordine attuale", () => {
     const gruppi = gruppiAmministrazioneVisibili(permessiDelRuolo("AMMINISTRATORE"));
 
     expect(gruppi.map((gruppo) => gruppo.titolo)).toEqual(["Anagrafica", "Reportistica"]);
@@ -50,7 +50,8 @@ describe("gruppiAmministrazioneVisibili", () => {
       "Persone",
       "Voci di rimborso",
       "Importazione",
-      "Fatturazione clienti",
+      "Anteprima fatture",
+      "Emissione fatture",
       "Fatturazione collaboratori",
       "Marginalità",
     ]);
@@ -68,6 +69,7 @@ describe("gruppiAmministrazioneVisibili", () => {
     ["/anagrafiche/voci-rimborso", "GESTIRE_VOCI_RIMBORSO"],
     ["/importazione", "GESTIRE_IMPORTAZIONE"],
     ["/report/fatturazione-clienti", "CONSULTARE_REPORT_FATTURAZIONE_CLIENTI"],
+    ["/report/emissione-fatture", "GESTIRE_EMISSIONE_FATTURE"],
     ["/report/fatturazione-collaboratori", "CONSULTARE_REPORT_FATTURAZIONE_COLLABORATORI"],
     ["/report/marginalita", "CONSULTARE_REPORT_MARGINALITA"],
   ])("la voce %s richiede %s", (href, permesso) => {

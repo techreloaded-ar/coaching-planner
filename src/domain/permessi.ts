@@ -24,6 +24,8 @@ export const PERMESSI = [
   "GESTIRE_IMPORTAZIONE",
   /** Consultare il report di fatturazione ai clienti */
   "CONSULTARE_REPORT_FATTURAZIONE_CLIENTI",
+  /** Gestire le fatture da emettere (pagina Emissione fatture) */
+  "GESTIRE_EMISSIONE_FATTURE",
   /** Consultare il report di fatturazione dei collaboratori */
   "CONSULTARE_REPORT_FATTURAZIONE_COLLABORATORI",
   /** Consultare il report di marginalità */

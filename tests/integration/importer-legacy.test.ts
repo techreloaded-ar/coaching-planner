@@ -306,6 +306,21 @@ describe("persistenza reale importer (database dedicato)", () => {
     expect(await db.utente.count()).toBe(prima);
     expect(await db.cliente.findUnique({ where: { id: clienteId } })).not.toBeNull();
   });
+  it("il reset si ferma con un messaggio chiaro se ci sono documenti in «Emissione fatture»", async () => {
+    vi.stubEnv("IMPORTER_EMAIL_AMMINISTRATORI", email);
+    const s = schede([row()]);
+    s.clienti = [{ cliente }]; s.offerte = [{ data: "2026", cliente, offerta: "OFF" }];
+    s.coach = [{ id: "C1", email, nome: "Coach", cognome: "Test", tipologia: "GIORNATA", importo: "400" }];
+    const { job } = await preview(s, "RESET");
+    const fattura = await db.fatturaEmissione.create({ data: { clienteId, dataEmissione: new Date("2026-11-30"), annoCompetenza: 2026, origine: "MANUALE" } });
+    try {
+      await expect(applicaAnteprima(job.id, job.updatedAt.toISOString(), [], [], "AZZERA TUTTO")).rejects.toThrow("è presente 1 documento");
+      expect(await db.cliente.findUnique({ where: { id: clienteId } })).not.toBeNull();
+      expect(await db.fatturaEmissione.count()).toBe(1);
+    } finally {
+      await db.fatturaEmissione.delete({ where: { id: fattura.id } });
+    }
+  });
   it("il reset confermato ricrea il foglio e conserva la propria registrazione", async () => {
     vi.stubEnv("IMPORTER_EMAIL_AMMINISTRATORI", email);
     const s = schede([row()]);

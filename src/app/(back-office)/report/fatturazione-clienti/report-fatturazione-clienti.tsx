@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { clonaFattureAzione } from "../emissione-fatture/actions";
 import type { RisultatoReportFatturazione } from "@/lib/report";
 import type { VoceClienteReport } from "@/domain/consuntivi";
 import {
@@ -10,6 +12,7 @@ import {
   parseTokenMese,
   tokenMeseCorrente,
 } from "@/domain/calendario";
+import { ultimoGiornoDelMese } from "@/domain/emissione-fatture";
 import { SelettoreMese, useIdratata } from "@/components";
 import {
   formattaEuro,
@@ -69,13 +72,31 @@ interface VoceCacheReport {
 interface ReportFatturazioneClientiProps {
   /** Report del mese prodotto dal rendering server: semina la cache client. */
   report: RisultatoReportFatturazione;
+  /** L'utente può clonare le schede in «Emissione fatture» */
+  puoClonare: boolean;
+}
+
+/** Esito dell'ultima clonazione, mostrato sopra le schede. */
+interface MessaggioClonazione {
+  mese: string;
+  conferma: string;
+  avviso: string | null;
+}
+
+function dataItaliana(data: string): string {
+  const [anno, mese, giorno] = data.split("-");
+  return `${giorno}/${mese}/${anno}`;
 }
 
 // ── Componente ──────────────────────────────────────────────────
 
 export default function ReportFatturazioneClienti({
   report: reportServer,
+  puoClonare,
 }: ReportFatturazioneClientiProps) {
+  const [clonazioneInCorso, avviaClonazione] = useTransition();
+  const [messaggioClonazione, setMessaggioClonazione] = useState<MessaggioClonazione | null>(null);
+  const [erroreClonazione, setErroreClonazione] = useState<string | null>(null);
   // Il mese in etichetta cambia subito; il report arriva dalla cache o dalla
   // rete. `null` significa «in caricamento»: il report non mostra mai dati di
   // un mese diverso da quello dell'etichetta.
@@ -142,6 +163,8 @@ export default function ReportFatturazioneClienti({
       tokenRichiesto.current = mese;
       setToken(mese);
       setErrore(null);
+      setMessaggioClonazione(null);
+      setErroreClonazione(null);
       if (registraHistory) window.history.pushState(null, "", url);
 
       const inCache = leggiDallaCache(mese);
@@ -209,6 +232,39 @@ export default function ReportFatturazioneClienti({
     window.addEventListener("popstate", gestisciPopstate);
     return () => window.removeEventListener("popstate", gestisciPopstate);
   }, [vaiA]);
+
+  /** Clona la scheda di un cliente, o tutte con `clienteId` null, in «Emissione fatture». */
+  function clona(clienteId: string | null) {
+    const mese = token;
+    const meseInFrase = etichettaMese(mese).toLowerCase();
+    setErroreClonazione(null);
+    avviaClonazione(async () => {
+      try {
+        const esito = await clonaFattureAzione(mese, clienteId);
+        const n = esito.fatturaIds.length;
+        if (n === 0) {
+          setMessaggioClonazione(null);
+          setErroreClonazione("Nessuna scheda da clonare per questo mese.");
+          return;
+        }
+        const data = dataItaliana(ultimoGiornoDelMese(mese)!);
+        const conferma =
+          n === 1
+            ? `Fattura clonata in «Emissione fatture» come incompleta, datata ${data}.`
+            : `${n} fatture clonate in «Emissione fatture» come incomplete, datate ${data}.`;
+        const gia = esito.clientiGiaPresenti;
+        const avviso =
+          gia.length === 0
+            ? null
+            : clienteId !== null
+              ? `Esiste già una fattura per ${gia[0]} a ${meseInFrase}: questa è stata accodata.`
+              : `Esiste già una fattura a ${meseInFrase} per: ${gia.join(", ")}. Le nuove sono state accodate.`;
+        setMessaggioClonazione({ mese, conferma, avviso });
+      } catch {
+        setErroreClonazione("Non è stato possibile clonare le fatture. Riprova.");
+      }
+    });
+  }
 
   return (
     <div>
@@ -294,8 +350,54 @@ export default function ReportFatturazioneClienti({
               Esporta Excel
             </a>
           )}
+
+          {report && !vuoto && puoClonare && (
+            <button
+              type="button"
+              onClick={() => clona(null)}
+              disabled={clonazioneInCorso}
+              aria-busy={clonazioneInCorso}
+              className="inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-indigo-200 bg-indigo-50 px-3 text-sm font-medium text-indigo-700 transition-colors hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-60 max-sm:col-span-2 max-sm:h-11 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
+            >
+              Porta in emissione tutte le fatture
+            </button>
+          )}
         </div>
       </div>
+
+      {/* ── Esito della clonazione ── */}
+      {messaggioClonazione && messaggioClonazione.mese === token && (
+        <div className="mb-4 flex flex-col gap-2">
+          <div
+            role="status"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
+          >
+            <span>{messaggioClonazione.conferma}</span>
+            <Link
+              href={`/report/emissione-fatture?mese=${messaggioClonazione.mese}`}
+              className="font-semibold text-indigo-700 underline-offset-2 hover:underline dark:text-indigo-300"
+            >
+              Apri Emissione fatture di {etichettaMese(messaggioClonazione.mese).toLowerCase()}
+            </Link>
+          </div>
+          {messaggioClonazione.avviso && (
+            <div
+              role="alert"
+              className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm font-medium text-amber-900 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200"
+            >
+              {messaggioClonazione.avviso}
+            </div>
+          )}
+        </div>
+      )}
+      {erroreClonazione && (
+        <div
+          role="alert"
+          className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm font-medium text-amber-900 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200"
+        >
+          {erroreClonazione}
+        </div>
+      )}
 
       {/* ── Errore di caricamento del mese ── */}
       {errore && (
@@ -371,6 +473,17 @@ export default function ReportFatturazioneClienti({
                           <span>{etichetta}</span> ·{" "}
                           <span>{formattaNumeroGiornate(giornate)} giornate fatturabili</span>
                         </p>
+                        {puoClonare && (
+                          <button
+                            type="button"
+                            onClick={() => clona(cliente.clienteId)}
+                            disabled={clonazioneInCorso}
+                            aria-label={`Porta in emissione la fattura di ${cliente.clienteRagioneSociale}`}
+                            className="mt-3 inline-flex h-8 cursor-pointer items-center justify-center rounded-[9px] border border-indigo-200 bg-indigo-50 px-2.5 text-[13px] font-medium text-indigo-700 transition-colors hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
+                          >
+                            Porta in emissione
+                          </button>
+                        )}
                       </div>
                       <RigaSomma
                         evidenza
