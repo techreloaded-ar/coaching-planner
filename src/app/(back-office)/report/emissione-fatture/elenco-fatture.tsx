@@ -614,8 +614,8 @@ function SchedaFattura({
           : "border-zinc-200 dark:border-zinc-700"
       } ${notaDiCredito ? "border-l-[6px] border-l-red-600 dark:border-l-red-500" : ""} ${inTrascinamento ? "opacity-50" : ""}`}
     >
-      <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-4 pb-3 pt-4">
-        <div className="flex min-w-0 items-start gap-2">
+      <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-4 pb-3 pt-4 lg:flex-nowrap">
+        <div className="flex min-w-0 items-start gap-2 lg:flex-1">
           <div className="flex flex-col items-center gap-0.5 pt-0.5">
             <span
               draggable
@@ -678,7 +678,8 @@ function SchedaFattura({
                 ))}
               </select>
             </div>
-            <dl className="mt-3 grid grid-cols-[repeat(3,auto)] justify-start gap-x-7 gap-y-2 text-[13px] max-sm:grid-cols-2">
+            {/* I cinque dati su una riga; vanno a capo solo se lo spazio non basta (smartphone). */}
+            <dl className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-[13px]">
               <DatoScheda etichetta="Numero" testId={`fattura-${fattura.id}-numero`}>
                 <span className={`font-semibold ${notaDiCredito ? "text-red-700 dark:text-red-400" : "text-testo-principale"}`}>
                   {tipoENumero(fattura)}
@@ -828,7 +829,7 @@ function DatoScheda({ etichetta, testId, children }: { etichetta: string; testId
   return (
     <div>
       <dt className="text-[11px] font-medium uppercase tracking-wide text-testo-metadati">{etichetta}</dt>
-      <dd data-testid={testId} className="text-testo-principale">
+      <dd data-testid={testId} className="whitespace-nowrap text-testo-principale">
         {children}
       </dd>
     </div>
