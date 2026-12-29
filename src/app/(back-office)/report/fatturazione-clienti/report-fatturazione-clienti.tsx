@@ -364,7 +364,7 @@ export default function ReportFatturazioneClienti({
               aria-busy={clonazioneInCorso}
               className="inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-indigo-200 bg-indigo-50 px-3 text-sm font-medium text-indigo-700 transition-colors hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-60 max-sm:col-span-2 max-sm:h-11 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
             >
-              Clona tutte le fatture
+              Porta in emissione tutte le fatture
             </button>
           )}
         </div>
@@ -483,10 +483,10 @@ export default function ReportFatturazioneClienti({
                             type="button"
                             onClick={() => clona(cliente.clienteId)}
                             disabled={clonazioneInCorso}
-                            aria-label={`Clona fattura di ${cliente.clienteRagioneSociale}`}
+                            aria-label={`Porta in emissione la fattura di ${cliente.clienteRagioneSociale}`}
                             className="mt-3 inline-flex h-8 cursor-pointer items-center justify-center rounded-[9px] border border-indigo-200 bg-indigo-50 px-2.5 text-[13px] font-medium text-indigo-700 transition-colors hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
                           >
-                            Clona fattura
+                            Porta in emissione
                           </button>
                         )}
                       </div>

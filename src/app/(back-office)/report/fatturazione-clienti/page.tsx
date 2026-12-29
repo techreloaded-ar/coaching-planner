@@ -45,8 +45,8 @@ export default async function ReportFatturazioneClientiPage({
 
       <ComeVieneCalcolato>
         <li>
-          «Clona fattura» copia la scheda del cliente in «Emissione fatture»;
-          «Clona tutte le fatture» copia tutte le schede del mese. Le fatture
+          «Porta in emissione» copia la scheda del cliente in «Emissione fatture»;
+          «Porta in emissione tutte le fatture» copia tutte le schede del mese. Le fatture
           clonate sono copie ferme, incomplete, datate all&apos;ultimo giorno
           del mese: le correzioni successive al consuntivo non le cambiano.
         </li>

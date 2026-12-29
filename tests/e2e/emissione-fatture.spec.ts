@@ -10,7 +10,7 @@ import { creaDatasetReportFatturazioneClienti } from "./support/report-data";
  * clonate da «Anteprima emissione fatture», con stato, split di una riga,
  * riordino ed eliminazione.
  *
- * La clonazione usa uno slot di mese esclusivo: «Clona tutte le fatture»
+ * La clonazione usa uno slot di mese esclusivo: «Porta in emissione tutte le fatture»
  * copia ogni scheda del mese e il test asserisce il numero di fatture create.
  * La creazione a mano usa un cliente della factory e asserisce solo sulle sue
  * schede.
@@ -113,14 +113,14 @@ test.describe("Emissione fatture", () => {
     await expect(page.getByRole("heading", { name: "Anteprima emissione fatture" })).toBeVisible();
     await expect(page.getByRole("region", { name: /^Report di / })).toHaveAttribute("data-idratata", "true");
 
-    // ── «Clona tutte le fatture»: l'unica scheda del mese esclusivo ──
-    await page.getByRole("button", { name: "Clona tutte le fatture", exact: true }).click();
+    // ── «Porta in emissione tutte le fatture»: l'unica scheda del mese esclusivo ──
+    await page.getByRole("button", { name: "Porta in emissione tutte le fatture", exact: true }).click();
     await expect(page.getByRole("status")).toContainText(
       `Fattura clonata in «Emissione fatture» come incompleta, datata ${ultimoGiornoItaliano(dataset.mese)}.`,
     );
 
-    // ── «Clona fattura» sulla stessa scheda: accodata con avviso ──
-    await page.getByRole("button", { name: `Clona fattura di ${cliente}`, exact: true }).click();
+    // ── «Porta in emissione» sulla stessa scheda: accodata con avviso ──
+    await page.getByRole("button", { name: `Porta in emissione la fattura di ${cliente}`, exact: true }).click();
     const avvisoDoppione = page.getByRole("alert").filter({ hasText: "Esiste già una fattura" });
     await expect(avvisoDoppione).toContainText(`Esiste già una fattura per ${cliente} a `);
     await expect(avvisoDoppione).toContainText("questa è stata accodata.");

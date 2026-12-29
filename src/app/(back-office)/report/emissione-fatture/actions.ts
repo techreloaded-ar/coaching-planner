@@ -186,7 +186,7 @@ export async function splitRigaAzione(rigaId: string): Promise<EsitoSplit> {
 
 // ── Clonazione dall'anteprima ───────────────────────────────────
 
-/** `clienteId` null: «Clona tutte le fatture» del mese dell'anteprima. */
+/** `clienteId` null: «Porta in emissione tutte le fatture» del mese dell'anteprima. */
 export async function clonaFattureAzione(mese: string, clienteId: string | null): Promise<EsitoClonazione> {
   const esito = await clonaDaAnteprima(mese, clienteId === null ? null : [clienteId], new Date().getFullYear());
   revalidatePath(PERCORSO);
