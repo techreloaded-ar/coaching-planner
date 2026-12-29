@@ -331,7 +331,7 @@ test.describe("Anagrafica clienti", () => {
 		await expect(offerteLink).toHaveAttribute("href", "/offerte");
 
 		const reportLink = page.getByRole("link", {
-			name: "Anteprima emissione fatture",
+			name: "Anteprima fatture",
 			exact: true,
 		});
 		await expect(reportLink).toBeVisible();

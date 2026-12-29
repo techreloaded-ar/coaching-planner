@@ -29,7 +29,7 @@ export default async function ReportFatturazioneClientiPage({
           Reportistica
         </div>
         <h1 className="text-[23px] max-sm:text-[21px] font-semibold tracking-tight text-testo-principale">
-          Anteprima emissione fatture
+          Anteprima fatture
         </h1>
         <p className="mt-1.5 max-w-[560px] text-sm text-testo-metadati">
           Una fattura per cliente: manodopera e trasferte forfettarie del mese

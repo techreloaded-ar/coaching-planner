@@ -40,7 +40,7 @@ export const GRUPPI_AMMINISTRAZIONE: readonly GruppoAmministrazione[] = [
   {
     titolo: "Reportistica",
     voci: [
-      { href: "/report/fatturazione-clienti", etichetta: "Anteprima emissione fatture", icona: ICONA_FATTURAZIONE_CLIENTI, permesso: "CONSULTARE_REPORT_FATTURAZIONE_CLIENTI" },
+      { href: "/report/fatturazione-clienti", etichetta: "Anteprima fatture", icona: ICONA_FATTURAZIONE_CLIENTI, permesso: "CONSULTARE_REPORT_FATTURAZIONE_CLIENTI" },
       { href: "/report/emissione-fatture", etichetta: "Emissione fatture", icona: ICONA_EMISSIONE_FATTURE, permesso: "GESTIRE_EMISSIONE_FATTURE" },
       { href: "/report/fatturazione-collaboratori", etichetta: "Fatturazione collaboratori", icona: ICONA_FATTURAZIONE_COLLABORATORI, permesso: "CONSULTARE_REPORT_FATTURAZIONE_COLLABORATORI" },
       { href: "/report/marginalita", etichetta: "Marginalità", icona: ICONA_MARGINALITA, permesso: "CONSULTARE_REPORT_MARGINALITA" },

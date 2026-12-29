@@ -305,7 +305,7 @@ export default function ElencoFatture({ mese, fatture: fattureServer, messaggioE
           <div className="rounded-xl border border-zinc-200 bg-white px-6 py-12 text-center dark:border-zinc-700 dark:bg-zinc-800">
             <h2 className="mb-2 text-base font-semibold text-testo-principale">Nessuna fattura da emettere a {etichetta.toLowerCase()}</h2>
             <p className="mx-auto max-w-[460px] text-sm leading-relaxed text-testo-metadati">
-              Crea una fattura con «Nuova fattura» oppure clonala da «Anteprima emissione fatture».
+              Crea una fattura con «Nuova fattura» oppure portala in emissione da «Anteprima fatture».
             </p>
           </div>
         ) : (

@@ -7,7 +7,7 @@ import { creaDatasetReportFatturazioneClienti } from "./support/report-data";
 
 /**
  * Emissione fatture: fatture da emettere raccolte per mese, create a mano o
- * clonate da «Anteprima emissione fatture», con stato, split di una riga,
+ * clonate da «Anteprima fatture», con stato, split di una riga,
  * riordino ed eliminazione.
  *
  * La clonazione usa uno slot di mese esclusivo: «Porta in emissione tutte le fatture»
@@ -110,7 +110,7 @@ test.describe("Emissione fatture", () => {
 
     await accediComeAdmin(page);
     await page.goto(`/report/fatturazione-clienti?mese=${dataset.mese}`);
-    await expect(page.getByRole("heading", { name: "Anteprima emissione fatture" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Anteprima fatture" })).toBeVisible();
     await expect(page.getByRole("region", { name: /^Report di / })).toHaveAttribute("data-idratata", "true");
 
     // ── «Porta in emissione tutte le fatture»: l'unica scheda del mese esclusivo ──

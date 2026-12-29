@@ -48,7 +48,7 @@ test.describe("Sidebar comune", () => {
 			"Persone",
 			"Voci di rimborso",
 			"Importazione",
-			"Anteprima emissione fatture",
+			"Anteprima fatture",
 			"Emissione fatture",
 			"Fatturazione collaboratori",
 			"Marginalità",

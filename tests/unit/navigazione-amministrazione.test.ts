@@ -34,7 +34,7 @@ describe("gruppiAmministrazioneVisibili", () => {
     expect(senzaIcone(gruppi)).toEqual([
       {
         titolo: "Reportistica",
-        voci: [{ href: "/report/fatturazione-clienti", etichetta: "Anteprima emissione fatture" }],
+        voci: [{ href: "/report/fatturazione-clienti", etichetta: "Anteprima fatture" }],
       },
     ]);
     expect(gruppi.map((gruppo) => gruppo.titolo)).not.toContain("Anagrafica");
@@ -50,7 +50,7 @@ describe("gruppiAmministrazioneVisibili", () => {
       "Persone",
       "Voci di rimborso",
       "Importazione",
-      "Anteprima emissione fatture",
+      "Anteprima fatture",
       "Emissione fatture",
       "Fatturazione collaboratori",
       "Marginalità",

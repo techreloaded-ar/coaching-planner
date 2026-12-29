@@ -230,7 +230,7 @@ test.describe("Layout mobile", () => {
       expect(boxMenu.x).toBe(0);
       expect(boxMenu.width).toBeLessThan(larghezza);
       const navigazione = menu.getByRole("navigation", { name: "Navigazione principale" });
-      await expect(navigazione.getByRole("link", { name: "Anteprima emissione fatture", exact: true })).toHaveAttribute(
+      await expect(navigazione.getByRole("link", { name: "Anteprima fatture", exact: true })).toHaveAttribute(
         "aria-current",
         "page",
       );
@@ -277,7 +277,7 @@ test.describe("Layout mobile", () => {
     await accediAlBackOfficeComeAdmin(page);
 
     const sidebar = page.getByRole("complementary");
-    await expect(sidebar.getByRole("link", { name: "Anteprima emissione fatture", exact: true })).toBeVisible();
+    await expect(sidebar.getByRole("link", { name: "Anteprima fatture", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Apri menu di navigazione" })).toBeHidden();
   });
 });

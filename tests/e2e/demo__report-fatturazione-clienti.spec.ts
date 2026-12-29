@@ -50,7 +50,7 @@ async function verificaDatasetReportDemo(
   const offertaAttesa = clienteAtteso.perOfferta[0];
 
   await expect(
-    page.getByRole("heading", { name: "Anteprima emissione fatture" }),
+    page.getByRole("heading", { name: "Anteprima fatture" }),
   ).toBeVisible();
   await expect(
     page.getByText(clienteAtteso.clienteRagioneSociale, { exact: true }),
@@ -134,9 +134,9 @@ test.describe("US-015 Demo", () => {
     await accediAlBackOfficeComeAdmin(page);
     await expect(avatarUtente(page, "Stefano Leli")).toBeVisible();
 
-    // ── 2. Apre "Anteprima emissione fatture" dalla sidebar ───────────────
+    // ── 2. Apre "Anteprima fatture" dalla sidebar ───────────────
     await page
-      .getByRole("link", { name: "Anteprima emissione fatture", exact: true })
+      .getByRole("link", { name: "Anteprima fatture", exact: true })
       .click();
     await page.waitForURL("**/report/fatturazione-clienti");
 

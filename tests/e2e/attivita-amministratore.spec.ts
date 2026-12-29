@@ -92,7 +92,7 @@ test.describe("US-030 Attività amministratore", () => {
 		await page.waitForURL("**/anagrafiche/clienti");
 		await expect(page.getByRole("heading", { name: "Clienti" })).toBeVisible();
 
-		await page.getByRole("link", { name: "Anteprima emissione fatture", exact: true }).click();
+		await page.getByRole("link", { name: "Anteprima fatture", exact: true }).click();
 		await page.waitForURL("**/report/fatturazione-clienti");
 		await page.goto(`/report/fatturazione-clienti?mese=${mese}`);
 		const rigaReport = page
