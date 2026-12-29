@@ -42,8 +42,31 @@ async function apriEmissioneFatture(page: Page, mese: string): Promise<Locator> 
   return elenco;
 }
 
-function totaliSchede(page: Page): Locator {
-  return page.getByTestId(/^fattura-.+-totale$/);
+function totaliSchede(contenitore: Page | Locator): Locator {
+  return contenitore.getByTestId(/^fattura-.+-totale$/);
+}
+
+/** "− 1.600,00 €" → -1600 */
+function importoDaTesto(testo: string): number {
+  const negativo = testo.includes("−") || testo.includes("-");
+  const valore = Number(testo.replace(/[^\d,]/g, "").replace(",", "."));
+  return negativo ? -valore : valore;
+}
+
+/**
+ * Il totale del mese è la somma netta delle schede visibili. Confronto di
+ * coerenza e non valore fisso: con --repeat-each, «Sposta» di un'altra
+ * ripetizione può portare una fattura nel mese di questa.
+ */
+async function verificaTotaleMeseCoerente(page: Page): Promise<void> {
+  await expect
+    .poll(async () => {
+      const schede = await totaliSchede(page).allTextContents();
+      const somma = schede.reduce((totale, testo) => totale + Math.round(importoDaTesto(testo) * 100), 0) / 100;
+      const pie = importoDaTesto((await page.getByTestId("totale-mese").textContent()) ?? "");
+      return pie === somma;
+    })
+    .toBe(true);
 }
 
 /** Valore di un dato della scheda: numero, data, competenza, ordine, origine, note. */
@@ -134,17 +157,17 @@ test.describe("Emissione fatture", () => {
       euro(trasferte),
       "⇱ Split",
     ]);
-    await expect(totaliSchede(page)).toHaveText([euro(1200), euro(1200)]);
-    await expect(page.getByTestId("totale-mese")).toHaveText(euro(2400));
+    await expect(totaliSchede(schede)).toHaveText([euro(1200), euro(1200)]);
+    await verificaTotaleMeseCoerente(page);
 
     // ── Split della riga trasferte: nuova fattura subito sotto ──
     await prima.getByRole("button", { name: "Split della riga Trasferte forfettarie", exact: true }).click();
     await expect(schede).toHaveCount(3);
-    await expect(totaliSchede(page)).toHaveText([euro(manodopera), euro(trasferte), euro(1200)]);
+    await expect(totaliSchede(schede)).toHaveText([euro(manodopera), euro(trasferte), euro(1200)]);
     await expect(dato(schede.nth(1), "origine")).toHaveText("da split");
     await expect(dato(schede.nth(1), "numero")).toHaveText("Fattura N. —");
     await expect(schede.nth(1).getByRole("button", { name: /^Split della riga/ })).toHaveCount(0);
-    await expect(page.getByTestId("totale-mese")).toHaveText(euro(2400));
+    await verificaTotaleMeseCoerente(page);
 
     // ── Stato cambiato a mano e conservato ──
     await schede
@@ -159,14 +182,16 @@ test.describe("Emissione fatture", () => {
     const idTerza = (await schede.nth(2).getAttribute("data-testid"))!.replace("fattura-", "");
     const idPrima = (await schede.first().getAttribute("data-testid"))!.replace("fattura-", "");
     await page.getByTestId(`trascina-fattura-${idTerza}`).dragTo(page.getByTestId(`fattura-${idPrima}`));
-    await expect(totaliSchede(page)).toHaveText([euro(1200), euro(manodopera), euro(trasferte)]);
+    await expect(totaliSchede(schede)).toHaveText([euro(1200), euro(manodopera), euro(trasferte)]);
 
     // ── Riordino da tastiera: «Sposta giù» sulla prima ──
     await schede.first().getByRole("button", { name: `Sposta giù la fattura di ${cliente}` }).click();
-    await expect(totaliSchede(page)).toHaveText([euro(manodopera), euro(1200), euro(trasferte)]);
+    await expect(totaliSchede(schede)).toHaveText([euro(manodopera), euro(1200), euro(trasferte)]);
+    // Il nuovo ordine si salva in background: ricaricare prima interromperebbe il salvataggio.
+    await expect(page.getByTestId("elenco-fatture")).toHaveAttribute("aria-busy", "false");
 
     await apriEmissioneFatture(page, dataset.mese);
-    await expect(totaliSchede(page)).toHaveText([euro(manodopera), euro(1200), euro(trasferte)]);
+    await expect(totaliSchede(schede)).toHaveText([euro(manodopera), euro(1200), euro(trasferte)]);
     await expect(schede.first().getByRole("combobox", { name: `Stato della fattura di ${cliente}` })).toHaveValue("BOZZA");
 
     // ── Eliminazione con conferma ──
@@ -176,8 +201,8 @@ test.describe("Emissione fatture", () => {
     await conferma.getByRole("button", { name: "Elimina", exact: true }).click();
     await page.waitForURL(/\/report\/emissione-fatture\?mese=.+&esito=eliminata/);
     await expect(page.getByText("Documento eliminato.", { exact: true })).toBeVisible();
-    await expect(totaliSchede(page)).toHaveText([euro(manodopera), euro(trasferte)]);
-    await expect(page.getByTestId("totale-mese")).toHaveText(euro(1200));
+    await expect(totaliSchede(schede)).toHaveText([euro(manodopera), euro(trasferte)]);
+    await verificaTotaleMeseCoerente(page);
     await expect(page.getByTestId("elenco-fatture")).toHaveAttribute("data-idratata", "true");
 
     // ── «Clona» → Fattura: copia identica subito dopo l'originale ──
@@ -185,7 +210,7 @@ test.describe("Emissione fatture", () => {
     const sceltaClona = page.getByRole("dialog", { name: `Clona fattura N. — di ${cliente}` });
     await expect(sceltaClona.getByRole("radio", { name: /^Fattura/ })).toBeChecked();
     await sceltaClona.getByRole("button", { name: "Clona", exact: true }).click();
-    await expect(totaliSchede(page)).toHaveText([euro(manodopera), euro(manodopera), euro(trasferte)]);
+    await expect(totaliSchede(schede)).toHaveText([euro(manodopera), euro(manodopera), euro(trasferte)]);
     await expect(schede.nth(1).getByRole("combobox", { name: `Stato della fattura di ${cliente}` })).toHaveValue("BOZZA");
 
     // ── «Renumera fatture» da 101, nell'ordine dell'elenco ──
@@ -197,7 +222,7 @@ test.describe("Emissione fatture", () => {
     await renumera.getByLabel("Numero della prima fattura").fill("101");
     await renumera.getByRole("button", { name: "Renumera", exact: true }).click();
     await expect(renumera).toBeHidden();
-    await expect(page.getByTestId(/^fattura-.+-numero$/)).toHaveText(["Fattura N. 101", "Fattura N. 102", "Fattura N. 103"]);
+    await expect(schede.getByTestId(/^fattura-.+-numero$/)).toHaveText(["Fattura N. 101", "Fattura N. 102", "Fattura N. 103"]);
 
     // ── «Sposta» al mese successivo, con conferma ──
     const meseSuccessivo = meseDopo(dataset.mese);
@@ -205,7 +230,7 @@ test.describe("Emissione fatture", () => {
     const sposta = page.getByRole("dialog", { name: "Spostare al mese successivo?" });
     await expect(sposta).toContainText(`data di emissione ${dataItaliana(ultimoGiornoIso(meseSuccessivo))}`);
     await sposta.getByRole("button", { name: "Sposta", exact: true }).click();
-    await expect(totaliSchede(page)).toHaveText([euro(manodopera), euro(manodopera)]);
+    await expect(totaliSchede(schede)).toHaveText([euro(manodopera), euro(manodopera)]);
     await page.getByRole("link", { name: /^Apri / }).click();
     await page.waitForURL(`**/report/emissione-fatture?mese=${meseSuccessivo}`);
     await expect(page.getByTestId("elenco-fatture")).toHaveAttribute("data-idratata", "true");
