@@ -1,14 +1,14 @@
 name: Review tecnica
 
 # Review tecnica automatica delle pull request, con le regole di REVIEW.md.
-# Consuma i limiti dell'abbonamento Claude di chi ha generato CLAUDE_CODE_OAUTH_TOKEN: per questo
-# parte una sola volta per PR e non a ogni push. Per ripeterla, aggiungi l'etichetta "ripeti-review"
-# (se è già presente, toglila e rimettila).
+# Parte all'apertura della PR e a ogni push successivo. Per ripeterla senza un push, aggiungi
+# l'etichetta "ripeti-review" (se è già presente, toglila e rimettila).
+# Consuma i limiti dell'abbonamento Claude di chi ha generato CLAUDE_CODE_OAUTH_TOKEN.
 
 on:
   pull_request:
     branches: [main]
-    types: [opened, ready_for_review, labeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
 
 jobs:
   review-tecnica:
@@ -22,7 +22,8 @@ jobs:
     timeout-minutes: 30
     concurrency:
       group: review-tecnica-${{ github.event.pull_request.number }}
-      cancel-in-progress: false
+      # Un nuovo push rende superata la review in corso: la interrompe e riparte dall'ultimo commit.
+      cancel-in-progress: true
     permissions:
       contents: read
       pull-requests: write
@@ -91,8 +92,10 @@ jobs:
               `confirmed: true`, su una riga modificata dalla PR. Inizia il testo con **Important** o
               **Nit**, poi spiega scenario, conseguenza e correzione proposta.
             - Se la riga non fa parte delle modifiche, riporta il problema nel riepilogo con `file:riga`.
-            - Alla fine pubblica sempre un solo riepilogo: commit esaminato, numero di Important e di Nit,
-              e che cosa non hai potuto verificare. Se non ci sono problemi, scrivilo. Usa un solo comando
+            - Alla fine pubblica sempre un solo riepilogo: commit esaminato, numero di Important e di Nit
+              nuovi, problemi già segnalati che sono ancora presenti nel codice e che cosa non hai potuto
+              verificare. Scrivi che non ci sono problemi solo se non ce ne sono né di nuovi né di ancora
+              presenti. Usa un solo comando
               di questa forma, con il delimitatore tra apici, altrimenti la shell interpreta i backtick:
               gh pr comment ${{ github.event.pull_request.number }} --body-file - <<'FINE_RIEPILOGO'
               testo del riepilogo
