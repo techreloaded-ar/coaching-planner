@@ -384,6 +384,12 @@ enum OrigineFatturaEmissione {
   SPLIT
 }
 
+/// Documento da emettere: fattura o nota di credito, identici in tutto il resto.
+enum TipoDocumentoEmissione {
+  FATTURA
+  NOTA_DI_CREDITO
+}
+
 /// QUANTITA: importo = quantità × prezzo unitario. SOLO_IMPORTO: importo scritto a mano.
 enum TipoRigaFatturaEmissione {
   QUANTITA
@@ -401,7 +407,14 @@ model FatturaEmissione {
   ordine         String?
   note           String?
   stato          StatoFatturaEmissione   @default(INCOMPLETA)
+  tipo           TipoDocumentoEmissione  @default(FATTURA)
   origine        OrigineFatturaEmissione
+  /// Solo note di credito clonate da una fattura: la fattura d'origine e,
+  /// fotografati alla creazione, il suo numero e la sua data (restano se
+  /// la fattura d'origine viene eliminata).
+  fatturaOrigineId     String?
+  numeroFatturaOrigine String?
+  dataFatturaOrigine   DateTime? @db.Date
   /// Ordine libero delle fatture nel mese (drag & drop), crescente
   posizione      Int      @default(0)
   createdAt      DateTime @default(now())
@@ -410,6 +423,8 @@ model FatturaEmissione {
   // Restrict: un cliente con fatture da emettere non si cancella.
   cliente Cliente                @relation(fields: [clienteId], references: [id], onDelete: Restrict)
   righe   RigaFatturaEmissione[]
+  fatturaOrigine FatturaEmissione?  @relation("NotaDiCreditoDaFattura", fields: [fatturaOrigineId], references: [id], onDelete: SetNull)
+  noteDiCredito  FatturaEmissione[] @relation("NotaDiCreditoDaFattura")
 
   @@index([dataEmissione, posizione])
 }

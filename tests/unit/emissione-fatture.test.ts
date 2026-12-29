@@ -3,7 +3,12 @@ import {
   importoRigaQuantita,
   isDataValida,
   leggiImporto,
+  leggiNumeroPartenza,
   leggiQuantita,
+  numeriProgressivi,
+  tokenMeseCorrenteDaData,
+  totaliMese,
+  ultimoGiornoDelMeseSuccessivo,
   righeDaSchedaAnteprima,
   sommaImporti,
   spostaInOrdine,
@@ -180,5 +185,46 @@ describe("ordine delle fatture nel mese", () => {
   it("trascinando porta la fattura al posto del bersaglio", () => {
     expect(trascinaInOrdine(["a", "b", "c", "d"], "d", "a")).toEqual(["d", "a", "b", "c"]);
     expect(trascinaInOrdine(["a", "b", "c", "d"], "a", "c")).toEqual(["b", "c", "a", "d"]);
+  });
+});
+
+describe("sposta al mese successivo", () => {
+  it("porta la data all'ultimo giorno del mese successivo, anche a cavallo d'anno", () => {
+    expect(ultimoGiornoDelMeseSuccessivo("2026-11-30")).toBe("2026-12-31");
+    expect(ultimoGiornoDelMeseSuccessivo("2026-12-15")).toBe("2027-01-31");
+    expect(ultimoGiornoDelMeseSuccessivo("2028-01-31")).toBe("2028-02-29");
+  });
+
+  it("il mese corrente si legge dalla data di oggi", () => {
+    expect(tokenMeseCorrenteDaData(new Date(2027, 1, 15))).toBe("2027-02");
+  });
+});
+
+describe("totali del mese con note di credito", () => {
+  it("sottrae le note di credito dalle fatture", () => {
+    expect(
+      totaliMese([
+        { tipo: "FATTURA", totale: "8960.00" },
+        { tipo: "FATTURA", totale: "0.10" },
+        { tipo: "NOTA_DI_CREDITO", totale: "1600.20" },
+      ]),
+    ).toEqual({ fatture: 8960.1, noteDiCredito: 1600.2, netto: 7359.9 });
+  });
+});
+
+describe("renumerazione", () => {
+  it("accetta solo interi da 1 in su", () => {
+    expect(leggiNumeroPartenza(" 101 ")).toBe(101);
+    expect(leggiNumeroPartenza("0")).toBeNull();
+    expect(leggiNumeroPartenza("1,5")).toBeNull();
+    expect(leggiNumeroPartenza("")).toBeNull();
+  });
+
+  it("assegna numeri progressivi nell'ordine dato", () => {
+    expect([...numeriProgressivi(["b", "a", "c"], 15)]).toEqual([
+      ["b", "15"],
+      ["a", "16"],
+      ["c", "17"],
+    ]);
   });
 });

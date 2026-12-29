@@ -2,7 +2,7 @@
 // Modulo di dominio: nessuna dipendenza da framework, database o cookie.
 
 import type { VoceClienteReport } from "@/domain/consuntivi";
-import { parseTokenMese } from "@/domain/calendario";
+import { formattaTokenMese, meseSuccessivo, parseTokenMese } from "@/domain/calendario";
 
 // ── Stati, origini e tipi di riga ───────────────────────────────
 
@@ -28,6 +28,14 @@ export const ETICHETTA_ORIGINE_FATTURA: Record<OrigineFattura, string> = {
 
 export type TipoRigaFattura = "QUANTITA" | "SOLO_IMPORTO";
 
+/** Fattura o nota di credito: identiche in tutto, cambia solo il documento emesso. */
+export type TipoDocumento = "FATTURA" | "NOTA_DI_CREDITO";
+
+export const ETICHETTA_TIPO_DOCUMENTO: Record<TipoDocumento, string> = {
+  FATTURA: "Fattura",
+  NOTA_DI_CREDITO: "Nota di credito",
+};
+
 export function isStatoFattura(valore: unknown): valore is StatoFattura {
   return typeof valore === "string" && (STATI_FATTURA as readonly string[]).includes(valore);
 }
@@ -40,6 +48,16 @@ export function ultimoGiornoDelMese(token: string): string | null {
   if (!parsed) return null;
   const giorno = new Date(Date.UTC(parsed.anno, parsed.mese, 0)).getUTCDate();
   return `${token}-${String(giorno).padStart(2, "0")}`;
+}
+
+/** Token "YYYY-MM" del mese di `oggi` (ora locale, come il mese corrente del calendario). */
+export function tokenMeseCorrenteDaData(oggi: Date): string {
+  return formattaTokenMese(oggi.getFullYear(), oggi.getMonth() + 1);
+}
+
+/** Ultimo giorno del mese successivo a quello della data "YYYY-MM-DD" (sposta al mese successivo). */
+export function ultimoGiornoDelMeseSuccessivo(data: string): string {
+  return ultimoGiornoDelMese(meseSuccessivo(tokenMeseDellaData(data)))!;
 }
 
 /** Data "YYYY-MM-DD" valida di calendario (anni 1900–2100). */
@@ -295,6 +313,37 @@ export function righeDaSchedaAnteprima(voce: VoceClienteReport): RigaFatturaDati
     }
   }
   return righe;
+}
+
+// ── Totali del mese ─────────────────────────────────────────────
+
+export interface TotaliMese {
+  fatture: number;
+  noteDiCredito: number;
+  /** Fatture meno note di credito */
+  netto: number;
+}
+
+/** Totali del mese: le note di credito si sottraggono dalle fatture. */
+export function totaliMese(documenti: readonly { tipo: TipoDocumento; totale: string | number }[]): TotaliMese {
+  const fatture = sommaImporti(documenti.filter((d) => d.tipo === "FATTURA").map((d) => d.totale));
+  const noteDiCredito = sommaImporti(documenti.filter((d) => d.tipo === "NOTA_DI_CREDITO").map((d) => d.totale));
+  return { fatture, noteDiCredito, netto: (Math.round(fatture * 100) - Math.round(noteDiCredito * 100)) / 100 };
+}
+
+// ── Renumerazione ───────────────────────────────────────────────
+
+/** Numero di partenza della renumerazione: intero da 1 in su, altrimenti null. */
+export function leggiNumeroPartenza(testo: string): number | null {
+  const pulito = testo.trim();
+  if (!/^\d{1,9}$/.test(pulito)) return null;
+  const numero = Number(pulito);
+  return numero >= 1 ? numero : null;
+}
+
+/** Numeri progressivi per i documenti nell'ordine dato, a partire da `partenza`. */
+export function numeriProgressivi(ids: readonly string[], partenza: number): Map<string, string> {
+  return new Map(ids.map((id, indice) => [id, String(partenza + indice)]));
 }
 
 // ── Ordine nel mese ─────────────────────────────────────────────

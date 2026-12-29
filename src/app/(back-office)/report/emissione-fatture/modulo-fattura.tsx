@@ -12,6 +12,7 @@ import {
   sommaImporti,
   tokenMeseDellaData,
   type StatoFattura,
+  type TipoDocumento,
   type TipoRigaFattura,
 } from "@/domain/emissione-fatture";
 import type { ClienteSelezionabile, FatturaVista } from "@/lib/emissione-fatture";
@@ -74,6 +75,8 @@ interface ModuloFatturaProps {
   clienti: ClienteSelezionabile[];
   /** Assente: nuova fattura */
   fattura?: FatturaVista;
+  /** Tipo di un nuovo documento (per una fattura esistente vale il suo) */
+  tipoNuovo?: TipoDocumento;
   /** Valori proposti per una nuova fattura */
   dataProposta: string;
   annoProposto: number;
@@ -82,7 +85,17 @@ interface ModuloFatturaProps {
 
 const statoIniziale: StatoModuloFattura = { errori: {} };
 
-export default function ModuloFattura({ clienti, fattura, dataProposta, annoProposto, messaggio }: ModuloFatturaProps) {
+export default function ModuloFattura({
+  clienti,
+  fattura,
+  tipoNuovo = "FATTURA",
+  dataProposta,
+  annoProposto,
+  messaggio,
+}: ModuloFatturaProps) {
+  const tipo: TipoDocumento = fattura?.tipo ?? tipoNuovo;
+  const notaDiCredito = tipo === "NOTA_DI_CREDITO";
+  const origine = fattura?.fatturaOrigine ?? null;
   const [stato, azione] = useActionState(salvaFattura, statoIniziale);
   const idratata = useIdratata();
   const [eliminazioneInCorso, avviaEliminazione] = useTransition();
@@ -159,9 +172,31 @@ export default function ModuloFattura({ clienti, fattura, dataProposta, annoProp
 
       <div className="mb-5">
         <div className="mb-1 text-xs font-medium text-testo-metadati">Reportistica · Emissione fatture</div>
-        <h1 className="text-[23px] font-semibold tracking-tight text-testo-principale">
-          {fattura ? `Fattura di ${fattura.clienteRagioneSociale}` : "Nuova fattura"}
+        <h1 className="flex flex-wrap items-center gap-3 text-[23px] font-semibold tracking-tight text-testo-principale">
+          {notaDiCredito && (
+            <span className="rounded-md bg-red-600 px-2 py-0.5 text-xs font-bold tracking-wide text-white">NOTA DI CREDITO</span>
+          )}
+          {fattura
+            ? `${notaDiCredito ? "Nota di credito" : "Fattura"} di ${fattura.clienteRagioneSociale}`
+            : notaDiCredito
+              ? "Nuova nota di credito"
+              : "Nuova fattura"}
         </h1>
+        {origine && (
+          <p data-testid="riferimento-fattura-origine" className="mt-1.5 text-sm text-red-700 dark:text-red-400">
+            Creata da fattura{" "}
+            {origine.id && origine.dataEmissione ? (
+              <Link
+                href={`${PERCORSO}?mese=${tokenMeseDellaData(origine.dataEmissione)}#fattura-${origine.id}`}
+                className="font-semibold text-indigo-700 underline underline-offset-2 dark:text-indigo-300"
+              >
+                N. {origine.numero ?? "—"} del {origine.dataEmissione.split("-").reverse().join("/")}
+              </Link>
+            ) : (
+              <>N. {origine.numero ?? "—"}</>
+            )}
+          </p>
+        )}
       </div>
 
       {(messaggio || stato.messaggio) && (
@@ -183,10 +218,16 @@ export default function ModuloFattura({ clienti, fattura, dataProposta, annoProp
           Salva
         </button>
         {fattura && <input type="hidden" name="id" value={fattura.id} />}
+        {!fattura && <input type="hidden" name="tipo" value={tipo} />}
         <input type="hidden" name="righe" value={righeJson} />
 
         {/* ── Testata ── */}
-        <section aria-label="Testata della fattura" className="rounded-xl border border-zinc-200 bg-white px-5 py-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800">
+        <section
+          aria-label="Testata della fattura"
+          className={`rounded-xl border border-zinc-200 bg-white px-5 py-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800 ${
+            notaDiCredito ? "border-l-[6px] border-l-red-600 dark:border-l-red-500" : ""
+          }`}
+        >
           <div className="grid grid-cols-4 gap-x-4 gap-y-3 max-md:grid-cols-2 max-sm:grid-cols-1">
             <div className="col-span-2 max-sm:col-span-1">
               <label htmlFor="clienteId" className={CLASSE_ETICHETTA}>
@@ -242,7 +283,7 @@ export default function ModuloFattura({ clienti, fattura, dataProposta, annoProp
               {errori.annoCompetenza && <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errori.annoCompetenza}</p>}
             </div>
             <div>
-              <label htmlFor="numero" className={CLASSE_ETICHETTA}>Numero di fattura</label>
+              <label htmlFor="numero" className={CLASSE_ETICHETTA}>{notaDiCredito ? "Numero della nota di credito" : "Numero di fattura"}</label>
               <input
                 id="numero"
                 name="numero"

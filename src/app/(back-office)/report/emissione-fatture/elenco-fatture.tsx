@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { SelettoreMese, useIdratata } from "@/components";
 import {
   etichettaMese,
@@ -13,21 +13,28 @@ import {
 import {
   ETICHETTA_ORIGINE_FATTURA,
   ETICHETTA_STATO_FATTURA,
+  ETICHETTA_TIPO_DOCUMENTO,
   STATI_FATTURA,
-  sommaImporti,
   spostaInOrdine,
+  tokenMeseDellaData,
+  totaliMese,
   trascinaInOrdine,
+  ultimoGiornoDelMeseSuccessivo,
   type StatoFattura,
 } from "@/domain/emissione-fatture";
 import type { FatturaVista } from "@/lib/emissione-fatture";
 import { formattaEuro, formattaNumero } from "@/lib/formattazione";
 import {
   cambiaStatoAzione,
+  clonaAzione,
   eliminaFatturaAzione,
+  renumeraAzione,
   riordinaAzione,
+  spostaAzione,
   splitRigaAzione,
 } from "./actions";
 import {
+  CLASSE_CAMPO,
   CLASSE_CELLA,
   CLASSE_INTESTAZIONE,
   CLASSE_PULSANTE_NEUTRO,
@@ -46,6 +53,24 @@ function formattaData(data: string): string {
 
 function formattaQuantita(quantita: string | null): string {
   return quantita === null ? "—" : formattaNumero(Number(quantita), { maximumFractionDigits: 5 });
+}
+
+/** «Fattura N. 102», «Nota di credito N. —». */
+function tipoENumero(fattura: FatturaVista): string {
+  return `${ETICHETTA_TIPO_DOCUMENTO[fattura.tipo]} N. ${fattura.numero ?? "—"}`;
+}
+
+/** Finestra di dialogo aperta: una alla volta. */
+type Dialogo =
+  | { tipo: "elimina"; fattura: FatturaVista }
+  | { tipo: "sposta"; fattura: FatturaVista }
+  | { tipo: "clona"; fattura: FatturaVista }
+  | { tipo: "renumera" };
+
+/** Esito di un'azione che porta un documento in un altro mese. */
+interface Avviso {
+  testo: string;
+  mese: string;
 }
 
 interface ElencoFattureProps {
@@ -69,127 +94,204 @@ export default function ElencoFatture({ mese, fatture: fattureServer, messaggioE
   }
 
   const [errore, setErrore] = useState<string | null>(null);
-  const [daEliminare, setDaEliminare] = useState<FatturaVista | null>(null);
+  const [avviso, setAvviso] = useState<Avviso | null>(null);
+  const [dialogo, setDialogo] = useState<Dialogo | null>(null);
+  const [sceltaClona, setSceltaClona] = useState<"copia" | "nota-di-credito">("copia");
+  const [partenza, setPartenza] = useState("1");
+  const [erroreDialogo, setErroreDialogo] = useState<string | null>(null);
   const [trascinata, setTrascinata] = useState<string | null>(null);
   const [bersaglio, setBersaglio] = useState<string | null>(null);
-  const finestraElimina = useRef<HTMLDialogElement>(null);
+  const finestra = useRef<HTMLDialogElement>(null);
 
   const etichetta = etichettaMese(mese);
-  const totaleMese = sommaImporti(fatture.map((fattura) => fattura.totale));
+  const totali = totaliMese(fatture);
+  const ordine = fatture.map((fattura) => fattura.id);
+
+  // La scheda indicata nell'indirizzo (collegamento «da fattura …») si porta in vista.
+  useEffect(() => {
+    if (!idratata || !window.location.hash.startsWith("#fattura-")) return;
+    document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ block: "center" });
+  }, [idratata]);
 
   function vaiAlMese(token: string) {
     router.push(`${PERCORSO}?mese=${token}`);
   }
 
+  function apriDialogo(nuovo: Dialogo) {
+    setDialogo(nuovo);
+    setErroreDialogo(null);
+    setSceltaClona("copia");
+    setPartenza("1");
+    finestra.current?.showModal();
+  }
+
+  function chiudiDialogo() {
+    finestra.current?.close();
+  }
+
+  /** Esegue un'azione del server mostrando l'errore, senza far perdere la vista. */
+  function esegui(azione: () => Promise<void>, messaggioErrore: string, ripristina = false) {
+    setErrore(null);
+    setAvviso(null);
+    avviaTransizione(async () => {
+      try {
+        await azione();
+      } catch {
+        setErrore(messaggioErrore);
+        if (ripristina) setFatture(fattureServer);
+      }
+    });
+  }
+
   function applicaOrdine(ids: string[]) {
     const perId = new Map(fatture.map((fattura) => [fattura.id, fattura]));
     setFatture(ids.map((id) => perId.get(id)!));
-    setErrore(null);
-    avviaTransizione(async () => {
-      try {
-        await riordinaAzione(mese, ids);
-      } catch {
-        setErrore("Non è stato possibile salvare il nuovo ordine. Riprova.");
-        setFatture(fattureServer);
-      }
-    });
+    esegui(() => riordinaAzione(mese, ids), "Non è stato possibile salvare il nuovo ordine. Riprova.", true);
   }
 
   function cambiaStato(id: string, stato: StatoFattura) {
     setFatture((attuali) => attuali.map((fattura) => (fattura.id === id ? { ...fattura, stato } : fattura)));
-    setErrore(null);
-    avviaTransizione(async () => {
-      try {
-        await cambiaStatoAzione(id, stato);
-      } catch {
-        setErrore("Non è stato possibile cambiare lo stato. Riprova.");
-        setFatture(fattureServer);
-      }
-    });
+    esegui(() => cambiaStatoAzione(id, stato), "Non è stato possibile cambiare lo stato. Riprova.", true);
   }
 
   function split(rigaId: string) {
-    setErrore(null);
-    avviaTransizione(async () => {
-      try {
-        const esito = await splitRigaAzione(rigaId);
-        if (!esito.ok) setErrore(esito.errore);
-      } catch {
-        setErrore("Non è stato possibile fare lo split della riga. Riprova.");
+    esegui(async () => {
+      const esito = await splitRigaAzione(rigaId);
+      if (!esito.ok) setErrore(esito.errore);
+    }, "Non è stato possibile fare lo split della riga. Riprova.");
+  }
+
+  function clona(fattura: FatturaVista, come: "copia" | "nota-di-credito") {
+    esegui(async () => {
+      const esito = await clonaAzione(fattura.id, come);
+      if (!esito.ok) {
+        setErrore(esito.errore);
+        return;
       }
-    });
+      if (esito.mese && esito.mese !== mese) {
+        setAvviso({
+          testo: `Nota di credito creata a ${etichettaMese(esito.mese).toLowerCase()}, in fondo all'elenco.`,
+          mese: esito.mese,
+        });
+      }
+    }, "Non è stato possibile clonare la fattura. Riprova.");
   }
 
-  function chiediEliminazione(fattura: FatturaVista) {
-    setDaEliminare(fattura);
-    finestraElimina.current?.showModal();
+  function confermaDialogo() {
+    if (!dialogo) return;
+    if (dialogo.tipo === "renumera") {
+      avviaTransizione(async () => {
+        try {
+          const esito = await renumeraAzione(mese, partenza);
+          if (!esito.ok) {
+            setErroreDialogo(esito.errore);
+            return;
+          }
+          chiudiDialogo();
+        } catch {
+          setErroreDialogo("Non è stato possibile renumerare le fatture. Riprova.");
+        }
+      });
+      return;
+    }
+    const { fattura } = dialogo;
+    chiudiDialogo();
+    if (dialogo.tipo === "elimina") {
+      // Niente try/catch: l'eliminazione termina con un redirect, che non è un errore.
+      setErrore(null);
+      setAvviso(null);
+      avviaTransizione(async () => {
+        await eliminaFatturaAzione(fattura.id, mese);
+      });
+    } else if (dialogo.tipo === "sposta") {
+      esegui(async () => {
+        const esito = await spostaAzione(fattura.id);
+        if (!esito.ok) {
+          setErrore(esito.errore);
+          return;
+        }
+        setAvviso({
+          testo: `${tipoENumero(fattura)} di ${fattura.clienteRagioneSociale} spostata a ${etichettaMese(esito.mese).toLowerCase()}.`,
+          mese: esito.mese,
+        });
+      }, "Non è stato possibile spostare la fattura. Riprova.");
+    } else {
+      clona(fattura, sceltaClona);
+    }
   }
-
-  function confermaEliminazione() {
-    const fattura = daEliminare;
-    finestraElimina.current?.close();
-    if (!fattura) return;
-    avviaTransizione(async () => {
-      await eliminaFatturaAzione(fattura.id, mese);
-    });
-  }
-
-  const ordine = fatture.map((fattura) => fattura.id);
 
   return (
     <div aria-busy={inAttesa} data-testid="elenco-fatture" data-idratata={idratata ? "true" : "false"}>
-      {/* ── Mese e nuova fattura ── */}
-      {/* Su smartphone, come nell'anteprima: frecce e mese, poi «Mese corrente». */}
+      {/* ── Mese, renumerazione e nuovi documenti ── */}
+      {/* Su smartphone, come nell'anteprima: frecce e mese, poi i pulsanti a larghezza piena. */}
       <div className="mb-5 flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-2 max-sm:grid max-sm:w-full max-sm:grid-cols-[2.75rem_1fr_1fr_2.75rem]">
-        <button
-          type="button"
-          onClick={() => vaiAlMese(mesePrecedente(mese))}
-          className={CLASSE_PULSANTE_NEUTRO + " h-9 w-9 max-sm:h-11 max-sm:w-11"}
-          aria-label="Mese precedente"
-          title="Mese precedente"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-[18px] w-[18px]">
-            <path d="m15 6-6 6 6 6" />
-          </svg>
-        </button>
-        <div className="max-sm:col-span-2">
-          <SelettoreMese tokenVisualizzato={mese} onScegliMese={vaiAlMese} />
-        </div>
-        <button
-          type="button"
-          onClick={() => vaiAlMese(meseSuccessivo(mese))}
-          className={CLASSE_PULSANTE_NEUTRO + " h-9 w-9 max-sm:h-11 max-sm:w-11"}
-          aria-label="Mese successivo"
-          title="Mese successivo"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-[18px] w-[18px]">
-            <path d="m9 6 6 6-6 6" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          onClick={() => vaiAlMese(tokenMeseCorrente())}
-          className={CLASSE_PULSANTE_NEUTRO + " h-9 px-3 max-sm:col-span-2 max-sm:h-11"}
-        >
-          Mese corrente
-        </button>
-        <Link
-          href={`${PERCORSO}/nuova?mese=${mese}`}
-          className={CLASSE_PULSANTE_PRIMARIO + " h-9 sm:hidden max-sm:col-span-2 max-sm:h-11"}
-        >
-          <span aria-hidden="true">+</span> Nuova fattura
-        </Link>
+          <button
+            type="button"
+            onClick={() => vaiAlMese(mesePrecedente(mese))}
+            className={CLASSE_PULSANTE_NEUTRO + " h-9 w-9 max-sm:h-11 max-sm:w-11"}
+            aria-label="Mese precedente"
+            title="Mese precedente"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-[18px] w-[18px]">
+              <path d="m15 6-6 6 6 6" />
+            </svg>
+          </button>
+          <div className="max-sm:col-span-2">
+            <SelettoreMese tokenVisualizzato={mese} onScegliMese={vaiAlMese} />
+          </div>
+          <button
+            type="button"
+            onClick={() => vaiAlMese(meseSuccessivo(mese))}
+            className={CLASSE_PULSANTE_NEUTRO + " h-9 w-9 max-sm:h-11 max-sm:w-11"}
+            aria-label="Mese successivo"
+            title="Mese successivo"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-[18px] w-[18px]">
+              <path d="m9 6 6 6-6 6" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            onClick={() => vaiAlMese(tokenMeseCorrente())}
+            className={CLASSE_PULSANTE_NEUTRO + " h-9 px-3 max-sm:col-span-2 max-sm:h-11"}
+          >
+            Mese corrente
+          </button>
+          <button
+            type="button"
+            onClick={() => apriDialogo({ tipo: "renumera" })}
+            disabled={fatture.length === 0 || inAttesa}
+            className={CLASSE_PULSANTE_NEUTRO + " h-9 px-3 max-sm:col-span-2 max-sm:h-11"}
+          >
+            Renumera fatture
+          </button>
         </div>
         <span className="flex-1" />
-        <Link href={`${PERCORSO}/nuova?mese=${mese}`} className={CLASSE_PULSANTE_PRIMARIO + " h-9 max-sm:hidden"}>
-          <span aria-hidden="true">+</span> Nuova fattura
-        </Link>
+        <div className="flex gap-2 max-sm:grid max-sm:w-full max-sm:grid-cols-2">
+          <Link href={`${PERCORSO}/nuova?mese=${mese}`} className={CLASSE_PULSANTE_PRIMARIO + " h-9 max-sm:h-11"}>
+            <span aria-hidden="true">+</span> Nuova fattura
+          </Link>
+          <Link
+            href={`${PERCORSO}/nuova?mese=${mese}&tipo=nota-di-credito`}
+            className="inline-flex h-9 items-center justify-center gap-2 rounded-[10px] border border-red-300 bg-white px-3 text-sm font-medium text-red-700 shadow-sm transition-colors hover:bg-red-50 max-sm:h-11 dark:border-red-800 dark:bg-zinc-800 dark:text-red-400 dark:hover:bg-red-950/40"
+          >
+            <span aria-hidden="true">+</span> Nuova nota di credito
+          </Link>
+        </div>
       </div>
 
-      {messaggioEsito && !errore && (
+      {messaggioEsito && !errore && !avviso && (
         <div role="status" className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
           {messaggioEsito}
+        </div>
+      )}
+      {avviso && !errore && (
+        <div role="status" className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
+          <span>{avviso.testo}</span>
+          <Link href={`${PERCORSO}?mese=${avviso.mese}`} className="font-semibold text-indigo-700 underline-offset-2 hover:underline dark:text-indigo-300">
+            Apri {etichettaMese(avviso.mese).toLowerCase()}
+          </Link>
         </div>
       )}
       {errore && (
@@ -207,7 +309,7 @@ export default function ElencoFatture({ mese, fatture: fattureServer, messaggioE
             </p>
           </div>
         ) : (
-          <ol className="flex list-none flex-col gap-3 p-0">
+          <ol className="flex list-none flex-col gap-3.5 p-0">
             {fatture.map((fattura, indice) => (
               <li
                 key={fattura.id}
@@ -244,10 +346,14 @@ export default function ElencoFatture({ mese, fatture: fattureServer, messaggioE
                     setTrascinata(null);
                     setBersaglio(null);
                   }}
-                  onSposta={(delta) => applicaOrdine(spostaInOrdine(ordine, fattura.id, delta))}
+                  onRiordina={(delta) => applicaOrdine(spostaInOrdine(ordine, fattura.id, delta))}
                   onCambiaStato={(stato) => cambiaStato(fattura.id, stato)}
                   onSplit={split}
-                  onElimina={() => chiediEliminazione(fattura)}
+                  onClona={() =>
+                    fattura.tipo === "FATTURA" ? apriDialogo({ tipo: "clona", fattura }) : clona(fattura, "copia")
+                  }
+                  onSposta={() => apriDialogo({ tipo: "sposta", fattura })}
+                  onElimina={() => apriDialogo({ tipo: "elimina", fattura })}
                 />
               </li>
             ))}
@@ -255,41 +361,208 @@ export default function ElencoFatture({ mese, fatture: fattureServer, messaggioE
         )}
 
         {fatture.length > 0 && (
-          <div className="mt-4 flex items-baseline justify-end gap-3 px-1">
-            <span className="text-sm text-testo-metadati">Totale imponibile del mese</span>
-            <span data-testid="totale-mese" className="text-2xl font-semibold tabular-nums text-indigo-600 dark:text-indigo-400">
-              {formattaEuro(totaleMese)}
+          <div className="mt-4 flex flex-wrap items-baseline justify-end gap-x-6 gap-y-2 px-1 tabular-nums">
+            <span className="text-sm text-testo-metadati">
+              Fatture{" "}
+              <span data-testid="totale-fatture" className="text-base font-semibold text-testo-principale">
+                {formattaEuro(totali.fatture)}
+              </span>
+            </span>
+            {totali.noteDiCredito !== 0 && (
+              <span className="text-sm text-testo-metadati">
+                Note di credito{" "}
+                <span data-testid="totale-note-di-credito" className="text-base font-semibold text-red-700 dark:text-red-400">
+                  − {formattaEuro(totali.noteDiCredito)}
+                </span>
+              </span>
+            )}
+            <span className="text-sm text-testo-metadati">
+              Totale imponibile del mese{" "}
+              <span data-testid="totale-mese" className="text-2xl font-semibold text-indigo-600 dark:text-indigo-400">
+                {formattaEuro(totali.netto)}
+              </span>
             </span>
           </div>
         )}
       </section>
 
       <dialog
-        ref={finestraElimina}
-        aria-labelledby="titolo-elimina-fattura"
-        className="m-auto w-[min(440px,92vw)] rounded-xl border border-zinc-200 bg-white p-6 text-testo-principale shadow-xl backdrop:bg-zinc-900/40 dark:border-zinc-700 dark:bg-zinc-800"
-        onClose={() => setDaEliminare(null)}
+        ref={finestra}
+        aria-labelledby="titolo-dialogo-fatture"
+        className="m-auto w-[min(500px,92vw)] rounded-xl border border-zinc-200 bg-white p-6 text-testo-principale shadow-xl backdrop:bg-zinc-900/40 dark:border-zinc-700 dark:bg-zinc-800"
+        onClose={() => setDialogo(null)}
       >
-        <h2 id="titolo-elimina-fattura" className="mb-2 text-base font-semibold">Eliminare la fattura?</h2>
-        <p className="mb-5 text-sm text-testo-metadati">
-          {daEliminare
-            ? `La fattura di ${daEliminare.clienteRagioneSociale} del ${formattaData(daEliminare.dataEmissione)} (${formattaEuro(daEliminare.totale)}) sarà eliminata con tutte le sue righe.`
-            : ""}
-        </p>
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={() => finestraElimina.current?.close()} className={CLASSE_PULSANTE_NEUTRO + " h-9 px-3"}>
-            Annulla
-          </button>
-          <button type="button" onClick={confermaEliminazione} className={CLASSE_PULSANTE_PERICOLO + " h-9"}>
-            Elimina
-          </button>
-        </div>
+        {dialogo && (
+          <form
+            method="dialog"
+            onSubmit={(evento) => {
+              evento.preventDefault();
+              confermaDialogo();
+            }}
+          >
+            <ContenutoDialogo
+              dialogo={dialogo}
+              mese={mese}
+              numeroFatture={fatture.length}
+              sceltaClona={sceltaClona}
+              onSceltaClona={setSceltaClona}
+              partenza={partenza}
+              onPartenza={setPartenza}
+              errore={erroreDialogo}
+            />
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={chiudiDialogo} className={CLASSE_PULSANTE_NEUTRO + " h-9 px-3"}>
+                Annulla
+              </button>
+              <button
+                type="submit"
+                disabled={inAttesa}
+                className={(dialogo.tipo === "elimina" ? CLASSE_PULSANTE_PERICOLO : CLASSE_PULSANTE_PRIMARIO) + " h-9"}
+              >
+                {{ elimina: "Elimina", sposta: "Sposta", clona: "Clona", renumera: "Renumera" }[dialogo.tipo]}
+              </button>
+            </div>
+          </form>
+        )}
       </dialog>
     </div>
   );
 }
 
-// ── Scheda di una fattura ───────────────────────────────────────
+// ── Contenuto delle finestre di dialogo ─────────────────────────
+
+interface ContenutoDialogoProps {
+  dialogo: Dialogo;
+  mese: string;
+  numeroFatture: number;
+  sceltaClona: "copia" | "nota-di-credito";
+  onSceltaClona: (scelta: "copia" | "nota-di-credito") => void;
+  partenza: string;
+  onPartenza: (valore: string) => void;
+  errore: string | null;
+}
+
+function ContenutoDialogo({
+  dialogo,
+  mese,
+  numeroFatture,
+  sceltaClona,
+  onSceltaClona,
+  partenza,
+  onPartenza,
+  errore,
+}: ContenutoDialogoProps) {
+  const titolo = "mb-2 text-base font-semibold";
+  const testo = "text-sm leading-relaxed text-testo-metadati";
+
+  if (dialogo.tipo === "renumera") {
+    return (
+      <>
+        <h2 id="titolo-dialogo-fatture" className={titolo}>
+          Renumera fatture di {etichettaMese(mese).toLowerCase()}
+        </h2>
+        <p className={testo}>
+          {numeroFatture === 1
+            ? "Il documento del mese riceve un numero progressivo"
+            : `I ${numeroFatture} documenti del mese (fatture e note di credito) ricevono un numero progressivo`}{" "}
+          nell&apos;ordine dell&apos;elenco. I numeri attuali vengono sostituiti.
+        </p>
+        <label htmlFor="numero-partenza" className="mb-1.5 mt-4 block text-xs font-semibold text-testo-secondario">
+          Numero della prima fattura
+        </label>
+        <input
+          id="numero-partenza"
+          inputMode="numeric"
+          autoFocus
+          value={partenza}
+          onChange={(evento) => onPartenza(evento.target.value)}
+          aria-invalid={!!errore}
+          aria-describedby={errore ? "errore-numero-partenza" : undefined}
+          className={CLASSE_CAMPO + " tabular-nums"}
+        />
+        {errore && (
+          <p id="errore-numero-partenza" className="mt-1 text-xs text-red-600 dark:text-red-400">
+            {errore}
+          </p>
+        )}
+      </>
+    );
+  }
+
+  const { fattura } = dialogo;
+  const descrizione = `${tipoENumero(fattura)} di ${fattura.clienteRagioneSociale}`;
+
+  if (dialogo.tipo === "elimina") {
+    return (
+      <>
+        <h2 id="titolo-dialogo-fatture" className={titolo}>
+          Eliminare {fattura.tipo === "FATTURA" ? "la fattura" : "la nota di credito"}?
+        </h2>
+        <p className={testo}>
+          {descrizione} del {formattaData(fattura.dataEmissione)} ({formattaEuro(fattura.totale)}) sarà eliminata con tutte le sue righe.
+        </p>
+      </>
+    );
+  }
+
+  if (dialogo.tipo === "sposta") {
+    const nuovaData = ultimoGiornoDelMeseSuccessivo(fattura.dataEmissione);
+    return (
+      <>
+        <h2 id="titolo-dialogo-fatture" className={titolo}>
+          Spostare al mese successivo?
+        </h2>
+        <p className={testo}>
+          {descrizione} ({formattaEuro(fattura.totale)}) esce da {etichettaMese(mese).toLowerCase()} e passa a{" "}
+          {etichettaMese(tokenMeseDellaData(nuovaData)).toLowerCase()}, con data di emissione {formattaData(nuovaData)}. Gli altri
+          dati restano invariati.
+        </p>
+      </>
+    );
+  }
+
+  const meseCorrente = tokenMeseCorrente();
+  const opzione = (valore: "copia" | "nota-di-credito", etichetta: string, spiegazione: string, rossa = false) => (
+    <label
+      className={`mb-2.5 flex cursor-pointer items-start gap-3 rounded-[10px] border px-3.5 py-3 ${
+        sceltaClona === valore
+          ? "border-indigo-400 ring-2 ring-indigo-100 dark:border-indigo-500 dark:ring-indigo-900"
+          : "border-zinc-200 dark:border-zinc-700"
+      }`}
+    >
+      <input
+        type="radio"
+        name="come-clonare"
+        value={valore}
+        checked={sceltaClona === valore}
+        onChange={() => onSceltaClona(valore)}
+        className="mt-1 accent-indigo-600"
+      />
+      <span>
+        <span className={`block text-sm font-semibold ${rossa ? "text-red-700 dark:text-red-400" : "text-testo-principale"}`}>{etichetta}</span>
+        <span className="block text-xs leading-relaxed text-testo-metadati">{spiegazione}</span>
+      </span>
+    </label>
+  );
+
+  return (
+    <>
+      <h2 id="titolo-dialogo-fatture" className={titolo}>
+        Clona {descrizione.charAt(0).toLowerCase() + descrizione.slice(1)}
+      </h2>
+      <p className={testo + " mb-3"}>Cosa vuoi creare?</p>
+      {opzione("copia", "Fattura", `Copia identica, subito dopo l'originale, a ${etichettaMese(mese).toLowerCase()}.`)}
+      {opzione(
+        "nota-di-credito",
+        "Nota di credito",
+        `Nel mese corrente (${etichettaMese(meseCorrente).toLowerCase()}), in fondo all'elenco, con il riferimento a questa fattura.`,
+        true,
+      )}
+    </>
+  );
+}
+
+// ── Scheda di un documento ──────────────────────────────────────
 
 interface SchedaFatturaProps {
   fattura: FatturaVista;
@@ -300,9 +573,11 @@ interface SchedaFatturaProps {
   occupato: boolean;
   onIniziaTrascinamento: (evento: React.DragEvent<HTMLElement>) => void;
   onFineTrascinamento: () => void;
-  onSposta: (delta: number) => void;
+  onRiordina: (delta: number) => void;
   onCambiaStato: (stato: StatoFattura) => void;
   onSplit: (rigaId: string) => void;
+  onClona: () => void;
+  onSposta: () => void;
   onElimina: () => void;
 }
 
@@ -315,25 +590,31 @@ function SchedaFattura({
   occupato,
   onIniziaTrascinamento,
   onFineTrascinamento,
-  onSposta,
+  onRiordina,
   onCambiaStato,
   onSplit,
+  onClona,
+  onSposta,
   onElimina,
 }: SchedaFatturaProps) {
   const idTitolo = `fattura-${fattura.id}-cliente`;
   const splitPossibile = fattura.righe.length > 1;
+  const notaDiCredito = fattura.tipo === "NOTA_DI_CREDITO";
+  const origine = fattura.fatturaOrigine;
 
   return (
     <article
+      id={`fattura-${fattura.id}`}
       data-testid={`fattura-${fattura.id}`}
+      data-tipo={fattura.tipo}
       aria-labelledby={idTitolo}
       className={`overflow-hidden rounded-xl border bg-white transition dark:bg-zinc-800 ${
         bersaglio
           ? "border-indigo-400 ring-2 ring-indigo-200 dark:border-indigo-500 dark:ring-indigo-900"
           : "border-zinc-200 dark:border-zinc-700"
-      } ${inTrascinamento ? "opacity-50" : ""}`}
+      } ${notaDiCredito ? "border-l-[6px] border-l-red-600 dark:border-l-red-500" : ""} ${inTrascinamento ? "opacity-50" : ""}`}
     >
-      <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 pb-2.5 pt-4">
+      <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-4 pb-3 pt-4">
         <div className="flex min-w-0 items-start gap-2">
           <div className="flex flex-col items-center gap-0.5 pt-0.5">
             <span
@@ -350,20 +631,20 @@ function SchedaFattura({
             <div className="flex flex-col">
               <button
                 type="button"
-                onClick={() => onSposta(-1)}
+                onClick={() => onRiordina(-1)}
                 disabled={primo || occupato}
                 aria-label={`Sposta su la fattura di ${fattura.clienteRagioneSociale}`}
-                title="Sposta su"
+                title="Sposta su nell'elenco"
                 className="cursor-pointer rounded px-1 text-[10px] leading-tight text-zinc-400 hover:text-zinc-700 disabled:invisible dark:hover:text-zinc-200"
               >
                 ▲
               </button>
               <button
                 type="button"
-                onClick={() => onSposta(1)}
+                onClick={() => onRiordina(1)}
                 disabled={ultimo || occupato}
                 aria-label={`Sposta giù la fattura di ${fattura.clienteRagioneSociale}`}
-                title="Sposta giù"
+                title="Sposta giù nell'elenco"
                 className="cursor-pointer rounded px-1 text-[10px] leading-tight text-zinc-400 hover:text-zinc-700 disabled:invisible dark:hover:text-zinc-200"
               >
                 ▼
@@ -372,6 +653,15 @@ function SchedaFattura({
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
+              <span
+                className={
+                  notaDiCredito
+                    ? "rounded-md bg-red-600 px-2 py-0.5 text-[11px] font-bold tracking-wide text-white"
+                    : "rounded-md border border-zinc-300 bg-zinc-100 px-2 py-px text-[11px] font-bold tracking-wide text-zinc-700 dark:border-zinc-600 dark:bg-zinc-700 dark:text-zinc-200"
+                }
+              >
+                {notaDiCredito ? "NOTA DI CREDITO" : "FATTURA"}
+              </span>
               <h2 id={idTitolo} className="text-[17px] font-semibold text-testo-principale">
                 {fattura.clienteRagioneSociale}
               </h2>
@@ -388,35 +678,92 @@ function SchedaFattura({
                 ))}
               </select>
             </div>
-            <p className="mt-1 text-xs text-testo-metadati">
-              <span>N. {fattura.numero ?? "—"}</span> · <span>emessa il {formattaData(fattura.dataEmissione)}</span> ·{" "}
-              <span>competenza {fattura.annoCompetenza}</span> · <span>ordine {fattura.ordine ?? "—"}</span> ·{" "}
-              <span>{ETICHETTA_ORIGINE_FATTURA[fattura.origine]}</span>
-            </p>
+            <dl className="mt-3 grid grid-cols-[repeat(3,auto)] justify-start gap-x-7 gap-y-2 text-[13px] max-sm:grid-cols-2">
+              <DatoScheda etichetta="Numero" testId={`fattura-${fattura.id}-numero`}>
+                <span className={`font-semibold ${notaDiCredito ? "text-red-700 dark:text-red-400" : "text-testo-principale"}`}>
+                  {tipoENumero(fattura)}
+                </span>
+              </DatoScheda>
+              <DatoScheda etichetta="Data di emissione" testId={`fattura-${fattura.id}-data`}>
+                {formattaData(fattura.dataEmissione)}
+              </DatoScheda>
+              <DatoScheda etichetta="Competenza" testId={`fattura-${fattura.id}-competenza`}>
+                {fattura.annoCompetenza}
+              </DatoScheda>
+              <DatoScheda etichetta="Ordine" testId={`fattura-${fattura.id}-ordine`}>
+                {fattura.ordine ?? "—"}
+              </DatoScheda>
+              <DatoScheda etichetta="Origine" testId={`fattura-${fattura.id}-origine`}>
+                {origine ? (
+                  <span className="text-red-700 dark:text-red-400">
+                    da fattura{" "}
+                    {origine.id && origine.dataEmissione ? (
+                      <Link
+                        href={`${PERCORSO}?mese=${tokenMeseDellaData(origine.dataEmissione)}#fattura-${origine.id}`}
+                        className="font-semibold text-indigo-700 underline underline-offset-2 dark:text-indigo-300"
+                      >
+                        N. {origine.numero ?? "—"} del {formattaData(origine.dataEmissione)}
+                      </Link>
+                    ) : (
+                      <>
+                        N. {origine.numero ?? "—"}
+                        {origine.dataEmissione ? ` del ${formattaData(origine.dataEmissione)}` : ""}
+                      </>
+                    )}
+                  </span>
+                ) : (
+                  ETICHETTA_ORIGINE_FATTURA[fattura.origine]
+                )}
+              </DatoScheda>
+            </dl>
           </div>
         </div>
-        <div className="flex items-center gap-4">
+        <div className="flex items-start gap-4">
           <div className="text-right">
             <div className="text-xs text-testo-metadati">Imponibile</div>
-            <div data-testid={`fattura-${fattura.id}-totale`} className="text-xl font-semibold tabular-nums text-indigo-600 dark:text-indigo-400">
-              {formattaEuro(fattura.totale)}
+            <div
+              data-testid={`fattura-${fattura.id}-totale`}
+              className={`whitespace-nowrap text-xl font-semibold tabular-nums ${
+                notaDiCredito ? "text-red-700 dark:text-red-400" : "text-indigo-600 dark:text-indigo-400"
+              }`}
+            >
+              {notaDiCredito ? `− ${formattaEuro(fattura.totale)}` : formattaEuro(fattura.totale)}
             </div>
           </div>
-          <div className="flex gap-1.5">
-            <Link href={`${PERCORSO}/${fattura.id}`} className={CLASSE_PULSANTE_NEUTRO + " h-8 px-2.5"}>
+          <div className="grid grid-cols-2 gap-1.5">
+            <Link href={`${PERCORSO}/${fattura.id}`} className={CLASSE_PULSANTE_NEUTRO + " h-8 px-3"}>
               Modifica
             </Link>
-            <button type="button" onClick={onElimina} className={CLASSE_PULSANTE_PERICOLO + " h-8"}>
+            <button type="button" onClick={onClona} disabled={occupato} className={CLASSE_PULSANTE_NEUTRO + " h-8 px-3"}>
+              Clona
+            </button>
+            <button
+              type="button"
+              onClick={onSposta}
+              disabled={occupato}
+              title="Sposta al mese successivo"
+              aria-label="Sposta al mese successivo"
+              className={CLASSE_PULSANTE_NEUTRO + " h-8 px-3"}
+            >
+              Sposta
+            </button>
+            <button type="button" onClick={onElimina} disabled={occupato} className={CLASSE_PULSANTE_PERICOLO + " h-8"}>
               Elimina
             </button>
           </div>
         </div>
       </header>
 
-      <div className="mx-4 mb-3 rounded-[9px] border border-dashed border-zinc-300 bg-zinc-50 px-3 py-2 text-[13px] text-testo-secondario dark:border-zinc-600 dark:bg-zinc-900/40">
+      {/* Metà larghezza, una riga: al passaggio del mouse o col tasto Tab si apre per intero. */}
+      <div
+        tabIndex={0}
+        title={fattura.note ?? undefined}
+        data-testid={`fattura-${fattura.id}-note`}
+        className="mx-4 mb-3 w-[calc(50%-1rem)] truncate rounded-[9px] border border-dashed border-zinc-300 bg-zinc-50 px-3 py-1.5 text-[13px] text-testo-secondario outline-none hover:whitespace-pre-line hover:border-solid hover:border-indigo-300 hover:bg-white hover:shadow-md focus:whitespace-pre-line focus:border-solid focus:border-indigo-300 focus:bg-white focus:shadow-md max-sm:w-[calc(100%-2rem)] dark:border-zinc-600 dark:bg-zinc-900/40 dark:hover:bg-zinc-900 dark:focus:bg-zinc-900"
+      >
         <span className="font-semibold text-testo-principale">Note:</span>{" "}
         {fattura.note ? (
-          <span className="whitespace-pre-line">{fattura.note}</span>
+          <span>{fattura.note}</span>
         ) : (
           <span className="text-testo-metadati">nessuna nota</span>
         )}
@@ -474,5 +821,16 @@ function SchedaFattura({
         </div>
       )}
     </article>
+  );
+}
+
+function DatoScheda({ etichetta, testId, children }: { etichetta: string; testId: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <dt className="text-[11px] font-medium uppercase tracking-wide text-testo-metadati">{etichetta}</dt>
+      <dd data-testid={testId} className="text-testo-principale">
+        {children}
+      </dd>
+    </div>
   );
 }

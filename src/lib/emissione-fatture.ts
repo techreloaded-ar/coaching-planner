@@ -7,6 +7,7 @@ import { giornoPerFiltroData, parseTokenMese } from "@/domain/calendario";
 import {
   dataIsoDaDb,
   dataPerDb,
+  numeriProgressivi,
   righeDaSchedaAnteprima,
   sommaImporti,
   tokenMeseDellaData,
@@ -15,7 +16,10 @@ import {
   type RigaFatturaDati,
   type StatoFattura,
   type TestataFatturaDati,
+  type TipoDocumento,
   type TipoRigaFattura,
+  tokenMeseCorrenteDaData,
+  ultimoGiornoDelMeseSuccessivo,
 } from "@/domain/emissione-fatture";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -44,10 +48,22 @@ export interface FatturaVista {
   ordine: string | null;
   note: string | null;
   stato: StatoFattura;
+  tipo: TipoDocumento;
   origine: OrigineFattura;
+  /** Solo note di credito clonate da una fattura */
+  fatturaOrigine: RiferimentoFatturaOrigine | null;
   /** Totale imponibile: somma degli importi delle righe */
   totale: string;
   righe: RigaFatturaVista[];
+}
+
+/** Fattura da cui è nata una nota di credito: dati attuali se esiste ancora, altrimenti quelli fotografati. */
+export interface RiferimentoFatturaOrigine {
+  /** null se la fattura d'origine è stata eliminata */
+  id: string | null;
+  numero: string | null;
+  /** "YYYY-MM-DD" */
+  dataEmissione: string | null;
 }
 
 export interface OffertaSelezionabile {
@@ -75,6 +91,7 @@ export interface EsitoClonazione {
 
 const INCLUDE_VISTA = {
   cliente: { select: { ragioneSociale: true } },
+  fatturaOrigine: { select: { id: true, numero: true, dataEmissione: true } },
   righe: {
     orderBy: { posizione: "asc" },
     include: { offerta: { select: { codice: true } } },
@@ -109,9 +126,28 @@ function inVista(fattura: FatturaConRighe): FatturaVista {
     ordine: fattura.ordine,
     note: fattura.note,
     stato: fattura.stato,
+    tipo: fattura.tipo,
     origine: fattura.origine,
+    fatturaOrigine: riferimentoOrigine(fattura),
     totale: sommaImporti(righe.map((riga) => riga.importo)).toFixed(2),
     righe,
+  };
+}
+
+function riferimentoOrigine(fattura: FatturaConRighe): RiferimentoFatturaOrigine | null {
+  if (fattura.tipo !== "NOTA_DI_CREDITO") return null;
+  if (fattura.fatturaOrigine) {
+    return {
+      id: fattura.fatturaOrigine.id,
+      numero: fattura.fatturaOrigine.numero,
+      dataEmissione: dataIsoDaDb(fattura.fatturaOrigine.dataEmissione),
+    };
+  }
+  if (fattura.numeroFatturaOrigine === null && fattura.dataFatturaOrigine === null) return null;
+  return {
+    id: null,
+    numero: fattura.numeroFatturaOrigine,
+    dataEmissione: fattura.dataFatturaOrigine ? dataIsoDaDb(fattura.dataFatturaOrigine) : null,
   };
 }
 
@@ -202,6 +238,7 @@ async function inserisciFattura(
   testata: TestataFatturaDati,
   righe: readonly RigaFatturaDati[],
   origine: OrigineFattura,
+  tipo: TipoDocumento = "FATTURA",
 ): Promise<string> {
   const fattura = await tx.fatturaEmissione.create({
     data: {
@@ -212,6 +249,7 @@ async function inserisciFattura(
       ordine: testata.ordine,
       note: testata.note,
       stato: testata.stato,
+      tipo,
       origine,
       posizione: await posizioneInFondo(tx, testata.dataEmissione),
       righe: { create: datiRighe(righe) },
@@ -221,10 +259,14 @@ async function inserisciFattura(
   return fattura.id;
 }
 
-/** Nuova fattura creata a mano, in fondo al suo mese. */
-export async function creaFattura(testata: TestataFatturaDati, righe: readonly RigaFatturaDati[]): Promise<string> {
+/** Nuova fattura o nota di credito creata a mano, in fondo al suo mese. */
+export async function creaFattura(
+  testata: TestataFatturaDati,
+  righe: readonly RigaFatturaDati[],
+  tipo: TipoDocumento = "FATTURA",
+): Promise<string> {
   await guardia();
-  return db.$transaction((tx) => inserisciFattura(tx, testata, righe, "MANUALE"));
+  return db.$transaction((tx) => inserisciFattura(tx, testata, righe, "MANUALE", tipo));
 }
 
 /**
@@ -296,14 +338,149 @@ export async function riordinaFattureMese(token: string, ids: readonly string[])
   });
 }
 
+type TestataDb = Prisma.FatturaEmissioneGetPayload<object>;
+
+/** Tutti i campi della testata, senza identità, posizione e date di sistema. */
+function copiaTestata(originale: TestataDb) {
+  return {
+    clienteId: originale.clienteId,
+    dataEmissione: originale.dataEmissione,
+    numero: originale.numero,
+    annoCompetenza: originale.annoCompetenza,
+    ordine: originale.ordine,
+    note: originale.note,
+    stato: originale.stato,
+    tipo: originale.tipo,
+    origine: originale.origine,
+    fatturaOrigineId: originale.fatturaOrigineId,
+    numeroFatturaOrigine: originale.numeroFatturaOrigine,
+    dataFatturaOrigine: originale.dataFatturaOrigine,
+  };
+}
+
+/** Righe da copiare in un'altra fattura, nello stesso ordine. */
+function copiaRighe(righe: readonly Prisma.RigaFatturaEmissioneGetPayload<object>[]) {
+  return righe.map((riga) => ({
+    posizione: riga.posizione,
+    tipo: riga.tipo,
+    offertaId: riga.offertaId,
+    descrizione: riga.descrizione,
+    quantita: riga.quantita,
+    prezzoUnitario: riga.prezzoUnitario,
+    importo: riga.importo,
+  }));
+}
+
+/** Copia identica della fattura (testata, stato, origine e righe), subito dopo l'originale. */
+export async function clonaFattura(id: string): Promise<string | null> {
+  await guardia();
+  return db.$transaction(async (tx) => {
+    const originale = await tx.fatturaEmissione.findUnique({
+      where: { id },
+      include: { righe: { orderBy: { posizione: "asc" } } },
+    });
+    if (!originale) return null;
+    const intervallo = intervalloMese(tokenMeseDellaData(dataIsoDaDb(originale.dataEmissione)))!;
+    await tx.fatturaEmissione.updateMany({
+      where: { dataEmissione: intervallo, posizione: { gt: originale.posizione } },
+      data: { posizione: { increment: 1 } },
+    });
+    const copia = await tx.fatturaEmissione.create({
+      data: {
+        ...copiaTestata(originale),
+        posizione: originale.posizione + 1,
+        righe: { create: copiaRighe(originale.righe) },
+      },
+      select: { id: true },
+    });
+    return copia.id;
+  });
+}
+
+export interface EsitoNotaDiCredito {
+  id: string;
+  /** Mese della nota di credito creata (il mese corrente) */
+  mese: string;
+}
+
+/**
+ * Nota di credito da una fattura: nel mese corrente, in fondo all'elenco,
+ * datata all'ultimo giorno del mese, incompleta e senza numero. Copia cliente,
+ * righe, ordine, note e anno di competenza e ricorda la fattura d'origine.
+ */
+export async function creaNotaDiCreditoDaFattura(id: string, oggi: Date): Promise<EsitoNotaDiCredito | null> {
+  await guardia();
+  const mese = tokenMeseCorrenteDaData(oggi);
+  const dataEmissione = ultimoGiornoDelMese(mese)!;
+  return db.$transaction(async (tx) => {
+    const originale = await tx.fatturaEmissione.findUnique({
+      where: { id },
+      include: { righe: { orderBy: { posizione: "asc" } } },
+    });
+    if (!originale || originale.tipo !== "FATTURA") return null;
+    const nota = await tx.fatturaEmissione.create({
+      data: {
+        clienteId: originale.clienteId,
+        dataEmissione: dataPerDb(dataEmissione),
+        annoCompetenza: originale.annoCompetenza,
+        ordine: originale.ordine,
+        note: originale.note,
+        stato: "INCOMPLETA",
+        tipo: "NOTA_DI_CREDITO",
+        origine: originale.origine,
+        fatturaOrigineId: originale.id,
+        numeroFatturaOrigine: originale.numero,
+        dataFatturaOrigine: originale.dataEmissione,
+        posizione: await posizioneInFondo(tx, dataEmissione),
+        righe: { create: copiaRighe(originale.righe) },
+      },
+      select: { id: true },
+    });
+    return { id: nota.id, mese };
+  });
+}
+
+/** Rimanda la fattura all'ultimo giorno del mese successivo, in fondo a quel mese. Restituisce il nuovo mese. */
+export async function spostaAlMeseSuccessivo(id: string): Promise<string | null> {
+  await guardia();
+  return db.$transaction(async (tx) => {
+    const fattura = await tx.fatturaEmissione.findUnique({ where: { id }, select: { dataEmissione: true } });
+    if (!fattura) return null;
+    const nuovaData = ultimoGiornoDelMeseSuccessivo(dataIsoDaDb(fattura.dataEmissione));
+    await tx.fatturaEmissione.update({
+      where: { id },
+      data: { dataEmissione: dataPerDb(nuovaData), posizione: await posizioneInFondo(tx, nuovaData) },
+    });
+    return tokenMeseDellaData(nuovaData);
+  });
+}
+
+/** Numeri progressivi da `partenza` a tutte le fatture e note di credito del mese, nell'ordine dell'elenco. */
+export async function renumeraMese(token: string, partenza: number): Promise<number> {
+  await guardia();
+  const intervallo = intervalloMese(token);
+  if (!intervallo) return 0;
+  return db.$transaction(async (tx) => {
+    const delMese = await tx.fatturaEmissione.findMany({
+      where: { dataEmissione: intervallo },
+      orderBy: [{ posizione: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+      select: { id: true },
+    });
+    for (const [id, numero] of numeriProgressivi(delMese.map((fattura) => fattura.id), partenza)) {
+      await tx.fatturaEmissione.update({ where: { id }, data: { numero } });
+    }
+    return delMese.length;
+  });
+}
+
 export type EsitoSplit =
   | { ok: true; fatturaId: string; nuovaFatturaId: string }
   | { ok: false; errore: string };
 
 /**
- * Toglie la riga dalla sua fattura e ne fa una fattura separata, incompleta,
- * subito sotto l'originale: copia cliente, data di emissione, anno di
- * competenza e ordine; numero e note restano vuoti.
+ * Toglie la riga dalla sua fattura e ne fa una fattura separata subito sotto
+ * l'originale, con tutti i campi della testata originale (tipo, numero, stato,
+ * note, ordine, riferimento alla fattura d'origine…); l'origine diventa «da split».
  */
 export async function splitRiga(rigaId: string): Promise<EsitoSplit> {
   await guardia();
@@ -323,15 +500,7 @@ export async function splitRiga(rigaId: string): Promise<EsitoSplit> {
       data: { posizione: { increment: 1 } },
     });
     const nuova = await tx.fatturaEmissione.create({
-      data: {
-        clienteId: originale.clienteId,
-        dataEmissione: originale.dataEmissione,
-        annoCompetenza: originale.annoCompetenza,
-        ordine: originale.ordine,
-        stato: "INCOMPLETA",
-        origine: "SPLIT",
-        posizione: originale.posizione + 1,
-      },
+      data: { ...copiaTestata(originale), origine: "SPLIT", posizione: originale.posizione + 1 },
       select: { id: true },
     });
     await tx.rigaFatturaEmissione.update({

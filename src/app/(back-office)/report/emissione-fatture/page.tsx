@@ -4,9 +4,9 @@ import { parseTokenMese, tokenMeseCorrente } from "@/domain/calendario";
 import ElencoFatture from "./elenco-fatture";
 
 const MESSAGGI_ESITO: Record<string, string> = {
-  creata: "Fattura creata.",
-  salvata: "Fattura salvata.",
-  eliminata: "Fattura eliminata.",
+  creata: "Documento creato.",
+  salvata: "Documento salvato.",
+  eliminata: "Documento eliminato.",
 };
 
 export default async function EmissioneFatturePage({

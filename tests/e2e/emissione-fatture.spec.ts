@@ -46,6 +46,31 @@ function totaliSchede(page: Page): Locator {
   return page.getByTestId(/^fattura-.+-totale$/);
 }
 
+/** Valore di un dato della scheda: numero, data, competenza, ordine, origine, note. */
+function dato(scheda: Locator, campo: string): Locator {
+  return scheda.getByTestId(new RegExp(`^fattura-.+-${campo}$`));
+}
+
+function dataItaliana(data: string): string {
+  return data.split("-").reverse().join("/");
+}
+
+function ultimoGiornoIso(mese: string): string {
+  const [anno, numeroMese] = mese.split("-").map(Number);
+  const giorno = new Date(Date.UTC(anno, numeroMese, 0)).getUTCDate();
+  return `${mese}-${String(giorno).padStart(2, "0")}`;
+}
+
+function meseDopo(mese: string): string {
+  const [anno, numeroMese] = mese.split("-").map(Number);
+  return numeroMese === 12 ? `${anno + 1}-01` : `${anno}-${String(numeroMese + 1).padStart(2, "0")}`;
+}
+
+function meseCorrente(): string {
+  const oggi = new Date();
+  return `${oggi.getFullYear()}-${String(oggi.getMonth() + 1).padStart(2, "0")}`;
+}
+
 test.describe("Emissione fatture", () => {
   test("clona dall'anteprima, segnala il doppione, fa lo split, cambia stato, riordina ed elimina", async ({
     page,
@@ -86,9 +111,11 @@ test.describe("Emissione fatture", () => {
     await expect(schede).toHaveCount(2);
     const prima = schede.first();
     await expect(prima.getByRole("combobox", { name: `Stato della fattura di ${cliente}` })).toHaveValue("INCOMPLETA");
-    await expect(prima).toContainText("ordine —");
-    await expect(prima).toContainText("clonata dall'anteprima");
-    await expect(prima).toContainText("Note: nessuna nota");
+    await expect(dato(prima, "numero")).toHaveText("Fattura N. —");
+    await expect(dato(prima, "data")).toHaveText(ultimoGiornoItaliano(dataset.mese));
+    await expect(dato(prima, "ordine")).toHaveText("—");
+    await expect(dato(prima, "origine")).toHaveText("clonata dall'anteprima");
+    await expect(dato(prima, "note")).toHaveText("Note: nessuna nota");
     const rigaOfferta = prima.getByRole("row").filter({ hasText: dataset.offerta.descrizione });
     await expect(rigaOfferta.getByRole("cell")).toHaveText([
       dataset.offerta.codice,
@@ -114,7 +141,8 @@ test.describe("Emissione fatture", () => {
     await prima.getByRole("button", { name: "Split della riga Trasferte forfettarie", exact: true }).click();
     await expect(schede).toHaveCount(3);
     await expect(totaliSchede(page)).toHaveText([euro(manodopera), euro(trasferte), euro(1200)]);
-    await expect(schede.nth(1)).toContainText("da split");
+    await expect(dato(schede.nth(1), "origine")).toHaveText("da split");
+    await expect(dato(schede.nth(1), "numero")).toHaveText("Fattura N. —");
     await expect(schede.nth(1).getByRole("button", { name: /^Split della riga/ })).toHaveCount(0);
     await expect(page.getByTestId("totale-mese")).toHaveText(euro(2400));
 
@@ -126,6 +154,8 @@ test.describe("Emissione fatture", () => {
     await expect(schede.first().getByRole("combobox", { name: `Stato della fattura di ${cliente}` })).toHaveValue("BOZZA");
 
     // ── Riordino: trascinamento della terza scheda in cima ──
+    // Il trascinamento nativo non scorre la pagina: sorgente e bersaglio devono stare nella finestra.
+    await page.setViewportSize({ width: 1280, height: 1600 });
     const idTerza = (await schede.nth(2).getAttribute("data-testid"))!.replace("fattura-", "");
     const idPrima = (await schede.first().getAttribute("data-testid"))!.replace("fattura-", "");
     await page.getByTestId(`trascina-fattura-${idTerza}`).dragTo(page.getByTestId(`fattura-${idPrima}`));
@@ -145,9 +175,63 @@ test.describe("Emissione fatture", () => {
     await expect(conferma).toContainText(euro(1200));
     await conferma.getByRole("button", { name: "Elimina", exact: true }).click();
     await page.waitForURL(/\/report\/emissione-fatture\?mese=.+&esito=eliminata/);
-    await expect(page.getByText("Fattura eliminata.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Documento eliminato.", { exact: true })).toBeVisible();
     await expect(totaliSchede(page)).toHaveText([euro(manodopera), euro(trasferte)]);
     await expect(page.getByTestId("totale-mese")).toHaveText(euro(1200));
+    await expect(page.getByTestId("elenco-fatture")).toHaveAttribute("data-idratata", "true");
+
+    // ── «Clona» → Fattura: copia identica subito dopo l'originale ──
+    await schede.first().getByRole("button", { name: "Clona", exact: true }).click();
+    const sceltaClona = page.getByRole("dialog", { name: `Clona fattura N. — di ${cliente}` });
+    await expect(sceltaClona.getByRole("radio", { name: /^Fattura/ })).toBeChecked();
+    await sceltaClona.getByRole("button", { name: "Clona", exact: true }).click();
+    await expect(totaliSchede(page)).toHaveText([euro(manodopera), euro(manodopera), euro(trasferte)]);
+    await expect(schede.nth(1).getByRole("combobox", { name: `Stato della fattura di ${cliente}` })).toHaveValue("BOZZA");
+
+    // ── «Renumera fatture» da 101, nell'ordine dell'elenco ──
+    await page.getByRole("button", { name: "Renumera fatture", exact: true }).click();
+    const renumera = page.getByRole("dialog", { name: /^Renumera fatture di / });
+    await renumera.getByLabel("Numero della prima fattura").fill("0");
+    await renumera.getByRole("button", { name: "Renumera", exact: true }).click();
+    await expect(renumera).toContainText("Indica un numero intero da 1 in su.");
+    await renumera.getByLabel("Numero della prima fattura").fill("101");
+    await renumera.getByRole("button", { name: "Renumera", exact: true }).click();
+    await expect(renumera).toBeHidden();
+    await expect(page.getByTestId(/^fattura-.+-numero$/)).toHaveText(["Fattura N. 101", "Fattura N. 102", "Fattura N. 103"]);
+
+    // ── «Sposta» al mese successivo, con conferma ──
+    const meseSuccessivo = meseDopo(dataset.mese);
+    await schede.nth(2).getByRole("button", { name: "Sposta al mese successivo" }).click();
+    const sposta = page.getByRole("dialog", { name: "Spostare al mese successivo?" });
+    await expect(sposta).toContainText(`data di emissione ${dataItaliana(ultimoGiornoIso(meseSuccessivo))}`);
+    await sposta.getByRole("button", { name: "Sposta", exact: true }).click();
+    await expect(totaliSchede(page)).toHaveText([euro(manodopera), euro(manodopera)]);
+    await page.getByRole("link", { name: /^Apri / }).click();
+    await page.waitForURL(`**/report/emissione-fatture?mese=${meseSuccessivo}`);
+    await expect(page.getByTestId("elenco-fatture")).toHaveAttribute("data-idratata", "true");
+    await expect(dato(schede.first(), "numero")).toHaveText("Fattura N. 103");
+    await expect(dato(schede.first(), "data")).toHaveText(dataItaliana(ultimoGiornoIso(meseSuccessivo)));
+
+    // ── «Clona» → Nota di credito: nel mese corrente, con il riferimento alla fattura ──
+    await apriEmissioneFatture(page, dataset.mese);
+    await schede.first().getByRole("button", { name: "Clona", exact: true }).click();
+    const sceltaNota = page.getByRole("dialog", { name: `Clona fattura N. 101 di ${cliente}` });
+    await sceltaNota.getByRole("radio", { name: /^Nota di credito/ }).check();
+    await sceltaNota.getByRole("button", { name: "Clona", exact: true }).click();
+    await page.getByRole("link", { name: /^Apri / }).click();
+    await page.waitForURL(`**/report/emissione-fatture?mese=${meseCorrente()}`);
+    await expect(page.getByTestId("elenco-fatture")).toHaveAttribute("data-idratata", "true");
+    const nota = page
+      .locator("article[data-tipo='NOTA_DI_CREDITO']")
+      .filter({ has: page.getByRole("heading", { name: cliente, exact: true }) });
+    await expect(nota).toHaveCount(1);
+    await expect(dato(nota, "numero")).toHaveText("Nota di credito N. —");
+    await expect(dato(nota, "data")).toHaveText(dataItaliana(ultimoGiornoIso(meseCorrente())));
+    await expect(dato(nota, "origine")).toHaveText(`da fattura N. 101 del ${ultimoGiornoItaliano(dataset.mese)}`);
+    await expect(nota.getByTestId(/^fattura-.+-totale$/)).toHaveText(`− ${euro(manodopera)}`);
+    await nota.getByRole("link", { name: `N. 101 del ${ultimoGiornoItaliano(dataset.mese)}` }).click();
+    await page.waitForURL(new RegExp(`/report/emissione-fatture\\?mese=${dataset.mese}#fattura-`));
+    await expect(dato(schede.first(), "numero")).toHaveText("Fattura N. 101");
   });
 
   test("crea a mano una fattura con riga a quantità e riga a solo importo, scegliendo le offerte del cliente", async ({
@@ -205,10 +289,10 @@ test.describe("Emissione fatture", () => {
 
     const scheda = page.getByRole("article", { name: cliente.ragioneSociale, exact: true });
     await expect(scheda).toHaveCount(1);
-    await expect(scheda).toContainText(`Note: ${nota}`);
-    await expect(scheda).toContainText("ordine PO-E2E-1");
-    await expect(scheda).toContainText("creata a mano");
-    await expect(scheda).toContainText(`competenza ${annoCorrente}`);
+    await expect(dato(scheda, "note")).toHaveText(`Note: ${nota}`);
+    await expect(dato(scheda, "ordine")).toHaveText("PO-E2E-1");
+    await expect(dato(scheda, "origine")).toHaveText("creata a mano");
+    await expect(dato(scheda, "competenza")).toHaveText(String(annoCorrente));
     await expect(scheda.getByTestId(/^fattura-.+-totale$/)).toHaveText(euro(2500.5));
     await expect(scheda.getByRole("row").filter({ hasText: "Acconto progetto" }).getByRole("cell")).toHaveText([
       offertaChiusa.codice,
@@ -228,7 +312,7 @@ test.describe("Emissione fatture", () => {
     await page.getByLabel("Anno di competenza").fill(String(annoCorrente - 1));
     await page.getByRole("button", { name: "Salva", exact: true }).click();
     await page.waitForURL(/\/report\/emissione-fatture\?mese=.+&esito=salvata/);
-    await expect(scheda).toContainText(`competenza ${annoCorrente - 1}`);
+    await expect(dato(scheda, "competenza")).toHaveText(String(annoCorrente - 1));
 
     // ── Split dal modulo: salva le modifiche e separa la riga dell'acconto ──
     await expect(page.getByTestId("elenco-fatture")).toHaveAttribute("data-idratata", "true");
@@ -245,8 +329,31 @@ test.describe("Emissione fatture", () => {
     await apriEmissioneFatture(page, mese);
     await expect(scheda).toHaveCount(2);
     await expect(scheda.getByTestId(/^fattura-.+-totale$/)).toHaveText([euro(1000), euro(1500.5)]);
-    await expect(scheda.nth(1)).toContainText("da split");
-    await expect(scheda.nth(1)).toContainText("ordine PO-E2E-2");
+    // Lo split copia tutti i campi della testata
+    await expect(dato(scheda.nth(1), "origine")).toHaveText("da split");
+    await expect(dato(scheda.nth(1), "ordine")).toHaveText("PO-E2E-2");
+    await expect(dato(scheda.nth(1), "note")).toHaveText(`Note: ${nota}`);
+    await expect(dato(scheda.nth(1), "competenza")).toHaveText(String(annoCorrente - 1));
+
+    // ── «Nuova nota di credito»: vuota nel mese visualizzato, senza fattura d'origine ──
+    await expect(page.getByTestId("elenco-fatture")).toHaveAttribute("data-idratata", "true");
+    await page.getByRole("link", { name: "Nuova nota di credito", exact: true }).click();
+    await page.waitForURL(`**/report/emissione-fatture/nuova?mese=${mese}&tipo=nota-di-credito`);
+    await expect(page.getByTestId("modulo-fattura")).toHaveAttribute("data-idratata", "true");
+    await expect(page.getByRole("heading", { name: /Nuova nota di credito/ })).toBeVisible();
+    await page.getByLabel("Cliente").selectOption({ label: cliente.ragioneSociale });
+    await page.getByRole("button", { name: "+ Aggiungi riga con il solo importo" }).click();
+    await page.getByLabel("Descrizione della riga 1").fill("Storno acconto");
+    await page.getByLabel("Importo della riga 1").fill("300");
+    await page.getByRole("button", { name: "Salva", exact: true }).click();
+    await page.waitForURL(/\/report\/emissione-fatture\?mese=.+&esito=creata/);
+    const notaManuale = page
+      .locator("article[data-tipo='NOTA_DI_CREDITO']")
+      .filter({ has: page.getByRole("heading", { name: cliente.ragioneSociale, exact: true }) });
+    await expect(notaManuale).toHaveCount(1);
+    await expect(dato(notaManuale, "numero")).toHaveText("Nota di credito N. —");
+    await expect(dato(notaManuale, "origine")).toHaveText("creata a mano");
+    await expect(notaManuale.getByTestId(/^fattura-.+-totale$/)).toHaveText(`− ${euro(300)}`);
   });
 
   test("il collaboratore non vede la voce e non apre la pagina", async ({ page, collaboratore }) => {

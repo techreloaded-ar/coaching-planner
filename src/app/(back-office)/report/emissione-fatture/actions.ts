@@ -6,6 +6,10 @@ import {
   aggiornaFattura,
   cambiaStatoFattura,
   clonaDaAnteprima,
+  clonaFattura,
+  creaNotaDiCreditoDaFattura,
+  renumeraMese,
+  spostaAlMeseSuccessivo,
   creaFattura,
   eliminaFattura,
   offerteDelCliente,
@@ -17,6 +21,7 @@ import {
 } from "@/lib/emissione-fatture";
 import {
   isStatoFattura,
+  leggiNumeroPartenza,
   tokenMeseDellaData,
   validaFattura,
   type ErroriFattura,
@@ -97,7 +102,8 @@ export async function salvaFattura(
     const trovata = await aggiornaFattura(id, esito.testata, esito.righe);
     if (!trovata) return { errori: {}, messaggio: "La fattura non esiste più: è stata eliminata." };
   } else {
-    fatturaId = await creaFattura(esito.testata, esito.righe);
+    const tipo = testo(formData, "tipo") === "NOTA_DI_CREDITO" ? "NOTA_DI_CREDITO" : "FATTURA";
+    fatturaId = await creaFattura(esito.testata, esito.righe, tipo);
   }
 
   const mese = tokenMeseDellaData(esito.testata.dataEmissione);
@@ -132,6 +138,44 @@ export async function cambiaStatoAzione(id: string, stato: string): Promise<void
 export async function riordinaAzione(mese: string, ids: string[]): Promise<void> {
   await riordinaFattureMese(mese, ids);
   revalidatePath(PERCORSO);
+}
+
+/**
+ * «Clona»: `come` = "copia" crea una copia identica subito dopo l'originale;
+ * "nota-di-credito" crea una nota di credito nel mese corrente, in fondo.
+ * Restituisce il mese in cui è finito il nuovo documento.
+ */
+export async function clonaAzione(
+  id: string,
+  come: "copia" | "nota-di-credito",
+): Promise<{ ok: true; mese: string | null } | { ok: false; errore: string }> {
+  if (come === "nota-di-credito") {
+    const nota = await creaNotaDiCreditoDaFattura(id, new Date());
+    revalidatePath(PERCORSO);
+    return nota ? { ok: true, mese: nota.mese } : { ok: false, errore: "La fattura non esiste più o non è una fattura." };
+  }
+  const copia = await clonaFattura(id);
+  revalidatePath(PERCORSO);
+  return copia ? { ok: true, mese: null } : { ok: false, errore: "La fattura non esiste più: ricarica la pagina." };
+}
+
+/** Rimanda la fattura all'ultimo giorno del mese successivo. */
+export async function spostaAzione(id: string): Promise<{ ok: true; mese: string } | { ok: false; errore: string }> {
+  const mese = await spostaAlMeseSuccessivo(id);
+  revalidatePath(PERCORSO);
+  return mese ? { ok: true, mese } : { ok: false, errore: "La fattura non esiste più: ricarica la pagina." };
+}
+
+/** Numera progressivamente le fatture e note di credito del mese a partire dal numero indicato. */
+export async function renumeraAzione(
+  mese: string,
+  partenza: string,
+): Promise<{ ok: true; numerate: number } | { ok: false; errore: string }> {
+  const numero = leggiNumeroPartenza(partenza);
+  if (numero === null) return { ok: false, errore: "Indica un numero intero da 1 in su." };
+  const numerate = await renumeraMese(mese, numero);
+  revalidatePath(PERCORSO);
+  return { ok: true, numerate };
 }
 
 export async function splitRigaAzione(rigaId: string): Promise<EsitoSplit> {

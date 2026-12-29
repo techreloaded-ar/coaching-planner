@@ -7,17 +7,18 @@ import ModuloFattura from "../modulo-fattura";
 export default async function NuovaFatturaPage({
   searchParams,
 }: {
-  searchParams: Promise<{ mese?: string }>;
+  searchParams: Promise<{ mese?: string; tipo?: string }>;
 }) {
   await richiediPermesso("GESTIRE_EMISSIONE_FATTURE");
 
-  const { mese: meseRichiesto } = await searchParams;
+  const { mese: meseRichiesto, tipo } = await searchParams;
   const mese = meseRichiesto && parseTokenMese(meseRichiesto) ? meseRichiesto : tokenMeseCorrente();
   const clienti = await clientiSelezionabili();
 
   return (
     <ModuloFattura
       clienti={clienti}
+      tipoNuovo={tipo === "nota-di-credito" ? "NOTA_DI_CREDITO" : "FATTURA"}
       dataProposta={ultimoGiornoDelMese(mese)!}
       annoProposto={new Date().getFullYear()}
     />
