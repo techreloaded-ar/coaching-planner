@@ -10,6 +10,8 @@ async function main() {
   console.log("🌱 Avvio seed del database...\n");
 
   // Pulisci i dati esistenti in ordine di dipendenza (figli prima dei genitori)
+  await prisma.rigaFatturaEmissione.deleteMany();
+  await prisma.fatturaEmissione.deleteMany();
   await prisma.rigaAttivitaSospesa.deleteMany();
   await prisma.eventoCalendarioGestito.deleteMany();
   await prisma.collegamentoCalendarioGoogle.deleteMany();

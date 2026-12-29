@@ -8,7 +8,7 @@ import {
 } from "@/domain/permessi";
 
 describe("catalogo dei permessi", () => {
-  it("elenca i dodici permessi nominati, senza duplicati", () => {
+  it("elenca i tredici permessi nominati, senza duplicati", () => {
     expect([...PERMESSI]).toEqual([
       "GESTIRE_OFFERTE",
       "GESTIRE_ABILITAZIONI",
@@ -19,6 +19,7 @@ describe("catalogo dei permessi", () => {
       "GESTIRE_RIGHE_SOSPESE",
       "GESTIRE_IMPORTAZIONE",
       "CONSULTARE_REPORT_FATTURAZIONE_CLIENTI",
+      "GESTIRE_EMISSIONE_FATTURE",
       "CONSULTARE_REPORT_FATTURAZIONE_COLLABORATORI",
       "CONSULTARE_REPORT_MARGINALITA",
       "CONSULTARE_FOGLI_ATTIVITA_ALTRUI",

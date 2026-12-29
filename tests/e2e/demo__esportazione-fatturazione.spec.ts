@@ -8,7 +8,7 @@ import { leggiXlsx } from "./support/xlsx-lettura";
 /**
  * Demo scenario — US-018: esportazione Excel del report mensile per cliente.
  *
- * L'amministratore apre "Fatturazione clienti" dalla sidebar, clicca
+ * L'amministratore apre "Anteprima emissione fatture" dalla sidebar, clicca
  * "Esporta Excel" e scarica un file con gli stessi dati visualizzati a schermo.
  *
  * Registra un video per la review.
@@ -40,10 +40,10 @@ test.describe("US-018 Demo", () => {
     });
     const clienteAtteso = dataset.atteso.perCliente[0];
 
-    // ── 1. Accede alla console e apre "Fatturazione clienti" ───────
+    // ── 1. Accede alla console e apre "Anteprima emissione fatture"
     await accediAlBackOfficeComeAdmin(page);
     await page
-      .getByRole("link", { name: "Fatturazione clienti", exact: true })
+      .getByRole("link", { name: "Anteprima emissione fatture", exact: true })
       .click();
     await page.waitForURL("**/report/fatturazione-clienti");
 

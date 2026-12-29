@@ -9,7 +9,7 @@ export default async function ReportFatturazioneClientiPage({
 }: {
   searchParams: Promise<{ mese?: string }>;
 }) {
-  await richiediPermesso("CONSULTARE_REPORT_FATTURAZIONE_CLIENTI");
+  const sessione = await richiediPermesso("CONSULTARE_REPORT_FATTURAZIONE_CLIENTI");
 
   const params = await searchParams;
 
@@ -29,7 +29,7 @@ export default async function ReportFatturazioneClientiPage({
           Reportistica
         </div>
         <h1 className="text-[23px] max-sm:text-[21px] font-semibold tracking-tight text-testo-principale">
-          Importi da fatturare per cliente
+          Anteprima emissione fatture
         </h1>
         <p className="mt-1.5 max-w-[560px] text-sm text-testo-metadati">
           Una fattura per cliente: manodopera e trasferte forfettarie del mese
@@ -38,9 +38,18 @@ export default async function ReportFatturazioneClientiPage({
 
       {/* Il mese iniziale arriva dal server; i cambi mese successivi sono
           serviti dalla cache client del componente. */}
-      <ReportFatturazioneClienti report={report} />
+      <ReportFatturazioneClienti
+        report={report}
+        puoClonare={sessione.permessi.includes("GESTIRE_EMISSIONE_FATTURE")}
+      />
 
       <ComeVieneCalcolato>
+        <li>
+          «Clona fattura» copia la scheda del cliente in «Emissione fatture»;
+          «Clona tutte le fatture» copia tutte le schede del mese. Le fatture
+          clonate sono copie ferme, incomplete, datate all&apos;ultimo giorno
+          del mese: le correzioni successive al consuntivo non le cambiano.
+        </li>
         <li>
           Le giornate sono le ore Fatturabile del mese divise per 8; le
           ore sono indicate sotto le giornate di ogni offerta.

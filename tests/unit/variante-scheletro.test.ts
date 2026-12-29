@@ -28,6 +28,7 @@ describe("varianteScheletro", () => {
       "/anagrafiche/voci-rimborso": "elenco",
       "/importazione": "importazione",
       "/report/fatturazione-clienti": "report",
+      "/report/emissione-fatture": "report",
       "/report/fatturazione-collaboratori": "report",
       "/report/marginalita": "report",
     };

@@ -176,6 +176,7 @@ model Cliente {
 
   offerte        Offerta[]
   righeAttivita  RigaAttivita[]
+  fattureEmissione FatturaEmissione[]
 }
 
 // ── Offerte ──────────────────────────────────────────────────────
@@ -207,6 +208,7 @@ model Offerta {
   cliente        Cliente         @relation(fields: [clienteId], references: [id])
   righeAttivita  RigaAttivita[]
   abilitazioniCollaboratori AbilitazioneOfferta[]
+  righeFatturaEmissione RigaFatturaEmissione[]
 
   @@unique([codice, clienteId])
 }
@@ -361,4 +363,72 @@ model ImportazioneLegacyRiga {
 
   @@unique([origine, chiave])
   @@index([origine, rigaAttivitaId])
+}
+
+// ── Emissione fatture ───────────────────────────────────────────
+
+/// Avanzamento della fattura nel sistema esterno di fatturazione elettronica
+/// (Aruba): cambia solo a mano, qualunque passaggio è ammesso.
+enum StatoFatturaEmissione {
+  INCOMPLETA
+  DA_FARE
+  BOZZA
+  DA_INVIARE
+  INVIATA
+}
+
+/// Come è nata la fattura: creata a mano, clonata dall'anteprima o da uno split.
+enum OrigineFatturaEmissione {
+  MANUALE
+  ANTEPRIMA
+  SPLIT
+}
+
+/// QUANTITA: importo = quantità × prezzo unitario. SOLO_IMPORTO: importo scritto a mano.
+enum TipoRigaFatturaEmissione {
+  QUANTITA
+  SOLO_IMPORTO
+}
+
+/// Fattura da emettere, raggruppata per mese della data di emissione. È una
+/// copia ferma: non segue le correzioni successive al consuntivo.
+model FatturaEmissione {
+  id             String   @id @default(uuid())
+  clienteId      String
+  dataEmissione  DateTime @db.Date
+  numero         String?
+  annoCompetenza Int
+  ordine         String?
+  note           String?
+  stato          StatoFatturaEmissione   @default(INCOMPLETA)
+  origine        OrigineFatturaEmissione
+  /// Ordine libero delle fatture nel mese (drag & drop), crescente
+  posizione      Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Restrict: un cliente con fatture da emettere non si cancella.
+  cliente Cliente                @relation(fields: [clienteId], references: [id], onDelete: Restrict)
+  righe   RigaFatturaEmissione[]
+
+  @@index([dataEmissione, posizione])
+}
+
+model RigaFatturaEmissione {
+  id             String   @id @default(uuid())
+  fatturaId      String
+  posizione      Int      @default(0)
+  tipo           TipoRigaFatturaEmissione
+  offertaId      String?
+  descrizione    String   @default("")
+  /// Solo per QUANTITA; 5 decimali per le giornate ricavate dalle ore (ore ÷ 8)
+  quantita       Decimal? @db.Decimal(14, 5)
+  prezzoUnitario Decimal? @db.Decimal(12, 2)
+  importo        Decimal  @db.Decimal(12, 2)
+
+  fattura FatturaEmissione @relation(fields: [fatturaId], references: [id], onDelete: Cascade)
+  // SetNull: eliminare un'offerta lascia la riga senza offerta.
+  offerta Offerta?         @relation(fields: [offertaId], references: [id], onDelete: SetNull)
+
+  @@index([fatturaId, posizione])
 }

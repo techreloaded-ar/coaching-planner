@@ -1,0 +1,409 @@
+import "server-only";
+
+import { db } from "@/lib/db";
+import { richiediPermessoApi } from "@/lib/dal";
+import { reportFatturazioneClientiMese } from "@/lib/report";
+import { giornoPerFiltroData, parseTokenMese } from "@/domain/calendario";
+import {
+  dataIsoDaDb,
+  dataPerDb,
+  righeDaSchedaAnteprima,
+  sommaImporti,
+  tokenMeseDellaData,
+  ultimoGiornoDelMese,
+  type OrigineFattura,
+  type RigaFatturaDati,
+  type StatoFattura,
+  type TestataFatturaDati,
+  type TipoRigaFattura,
+} from "@/domain/emissione-fatture";
+import type { Prisma } from "@/generated/prisma/client";
+
+// ── Tipi serializzabili per le pagine ───────────────────────────
+
+export interface RigaFatturaVista {
+  id: string;
+  tipo: TipoRigaFattura;
+  offertaId: string | null;
+  offertaCodice: string | null;
+  descrizione: string;
+  /** Stringhe decimali come salvate ("12.5", "800.00"); null per le righe a solo importo */
+  quantita: string | null;
+  prezzoUnitario: string | null;
+  importo: string;
+}
+
+export interface FatturaVista {
+  id: string;
+  clienteId: string;
+  clienteRagioneSociale: string;
+  /** "YYYY-MM-DD" */
+  dataEmissione: string;
+  numero: string | null;
+  annoCompetenza: number;
+  ordine: string | null;
+  note: string | null;
+  stato: StatoFattura;
+  origine: OrigineFattura;
+  /** Totale imponibile: somma degli importi delle righe */
+  totale: string;
+  righe: RigaFatturaVista[];
+}
+
+export interface OffertaSelezionabile {
+  id: string;
+  codice: string;
+  descrizione: string;
+  attiva: boolean;
+}
+
+export interface ClienteSelezionabile {
+  id: string;
+  ragioneSociale: string;
+  offerte: OffertaSelezionabile[];
+}
+
+export interface EsitoClonazione {
+  /** Mese delle fatture create (quello dell'anteprima) */
+  mese: string;
+  fatturaIds: string[];
+  /** Clienti che avevano già una fattura in quel mese prima della clonazione */
+  clientiGiaPresenti: string[];
+}
+
+// ── Lettura ─────────────────────────────────────────────────────
+
+const INCLUDE_VISTA = {
+  cliente: { select: { ragioneSociale: true } },
+  righe: {
+    orderBy: { posizione: "asc" },
+    include: { offerta: { select: { codice: true } } },
+  },
+} satisfies Prisma.FatturaEmissioneInclude;
+
+type FatturaConRighe = Prisma.FatturaEmissioneGetPayload<{ include: typeof INCLUDE_VISTA }>;
+
+/** Decimale Prisma senza zeri finali superflui per la quantità ("12.50000" → "12.5"). */
+function quantitaVista(valore: Prisma.Decimal | null): string | null {
+  return valore === null ? null : valore.toString();
+}
+
+function inVista(fattura: FatturaConRighe): FatturaVista {
+  const righe: RigaFatturaVista[] = fattura.righe.map((riga) => ({
+    id: riga.id,
+    tipo: riga.tipo,
+    offertaId: riga.offertaId,
+    offertaCodice: riga.offerta?.codice ?? null,
+    descrizione: riga.descrizione,
+    quantita: quantitaVista(riga.quantita),
+    prezzoUnitario: riga.prezzoUnitario?.toFixed(2) ?? null,
+    importo: riga.importo.toFixed(2),
+  }));
+  return {
+    id: fattura.id,
+    clienteId: fattura.clienteId,
+    clienteRagioneSociale: fattura.cliente.ragioneSociale,
+    dataEmissione: dataIsoDaDb(fattura.dataEmissione),
+    numero: fattura.numero,
+    annoCompetenza: fattura.annoCompetenza,
+    ordine: fattura.ordine,
+    note: fattura.note,
+    stato: fattura.stato,
+    origine: fattura.origine,
+    totale: sommaImporti(righe.map((riga) => riga.importo)).toFixed(2),
+    righe,
+  };
+}
+
+/** Intervallo `@db.Date` del mese del token: [primo giorno, primo giorno del mese successivo). */
+function intervalloMese(token: string): { gte: Date; lt: Date } | null {
+  const parsed = parseTokenMese(token);
+  if (!parsed) return null;
+  return {
+    gte: giornoPerFiltroData(parsed.anno, parsed.mese, 1),
+    lt: giornoPerFiltroData(parsed.anno, parsed.mese + 1, 1),
+  };
+}
+
+async function guardia(): Promise<void> {
+  await richiediPermessoApi("GESTIRE_EMISSIONE_FATTURE");
+}
+
+/** Fatture del mese, nell'ordine scelto dall'amministratore. */
+export async function elencoFattureMese(token: string): Promise<FatturaVista[]> {
+  await guardia();
+  const intervallo = intervalloMese(token);
+  if (!intervallo) return [];
+  const fatture = await db.fatturaEmissione.findMany({
+    where: { dataEmissione: intervallo },
+    include: INCLUDE_VISTA,
+    orderBy: [{ posizione: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+  });
+  return fatture.map(inVista);
+}
+
+export async function leggiFattura(id: string): Promise<FatturaVista | null> {
+  await guardia();
+  const fattura = await db.fatturaEmissione.findUnique({ where: { id }, include: INCLUDE_VISTA });
+  return fattura ? inVista(fattura) : null;
+}
+
+/** Clienti con tutte le loro offerte (anche non attive), per il modulo della fattura. */
+export async function clientiSelezionabili(): Promise<ClienteSelezionabile[]> {
+  await guardia();
+  const clienti = await db.cliente.findMany({
+    orderBy: { ragioneSociale: "asc" },
+    select: {
+      id: true,
+      ragioneSociale: true,
+      offerte: {
+        orderBy: [{ attiva: "desc" }, { codice: "asc" }],
+        select: { id: true, codice: true, descrizione: true, attiva: true },
+      },
+    },
+  });
+  return clienti;
+}
+
+/** Id delle offerte del cliente, per validare le righe. */
+export async function offerteDelCliente(clienteId: string): Promise<Set<string>> {
+  const offerte = await db.offerta.findMany({ where: { clienteId }, select: { id: true } });
+  return new Set(offerte.map((offerta) => offerta.id));
+}
+
+// ── Scrittura ───────────────────────────────────────────────────
+
+type Transazione = Prisma.TransactionClient;
+
+/** Prossima posizione in fondo al mese della data indicata. */
+async function posizioneInFondo(tx: Transazione, dataEmissione: string): Promise<number> {
+  const intervallo = intervalloMese(tokenMeseDellaData(dataEmissione))!;
+  const ultima = await tx.fatturaEmissione.aggregate({
+    where: { dataEmissione: intervallo },
+    _max: { posizione: true },
+  });
+  return (ultima._max.posizione ?? -1) + 1;
+}
+
+function datiRighe(righe: readonly RigaFatturaDati[]) {
+  return righe.map((riga, posizione) => ({
+    posizione,
+    tipo: riga.tipo,
+    offertaId: riga.offertaId,
+    descrizione: riga.descrizione,
+    quantita: riga.quantita,
+    prezzoUnitario: riga.prezzoUnitario,
+    importo: riga.importo,
+  }));
+}
+
+async function inserisciFattura(
+  tx: Transazione,
+  testata: TestataFatturaDati,
+  righe: readonly RigaFatturaDati[],
+  origine: OrigineFattura,
+): Promise<string> {
+  const fattura = await tx.fatturaEmissione.create({
+    data: {
+      clienteId: testata.clienteId,
+      dataEmissione: dataPerDb(testata.dataEmissione),
+      numero: testata.numero,
+      annoCompetenza: testata.annoCompetenza,
+      ordine: testata.ordine,
+      note: testata.note,
+      stato: testata.stato,
+      origine,
+      posizione: await posizioneInFondo(tx, testata.dataEmissione),
+      righe: { create: datiRighe(righe) },
+    },
+    select: { id: true },
+  });
+  return fattura.id;
+}
+
+/** Nuova fattura creata a mano, in fondo al suo mese. */
+export async function creaFattura(testata: TestataFatturaDati, righe: readonly RigaFatturaDati[]): Promise<string> {
+  await guardia();
+  return db.$transaction((tx) => inserisciFattura(tx, testata, righe, "MANUALE"));
+}
+
+/**
+ * Salva testata e righe (le righe sono sostituite nell'ordine del modulo).
+ * Se la data passa a un altro mese la fattura va in fondo al nuovo mese.
+ * Restituisce false se la fattura non esiste più.
+ */
+export async function aggiornaFattura(
+  id: string,
+  testata: TestataFatturaDati,
+  righe: readonly RigaFatturaDati[],
+): Promise<boolean> {
+  await guardia();
+  return db.$transaction(async (tx) => {
+    const attuale = await tx.fatturaEmissione.findUnique({ where: { id }, select: { dataEmissione: true } });
+    if (!attuale) return false;
+    const cambiaMese = tokenMeseDellaData(dataIsoDaDb(attuale.dataEmissione)) !== tokenMeseDellaData(testata.dataEmissione);
+    await tx.rigaFatturaEmissione.deleteMany({ where: { fatturaId: id } });
+    await tx.fatturaEmissione.update({
+      where: { id },
+      data: {
+        clienteId: testata.clienteId,
+        dataEmissione: dataPerDb(testata.dataEmissione),
+        numero: testata.numero,
+        annoCompetenza: testata.annoCompetenza,
+        ordine: testata.ordine,
+        note: testata.note,
+        stato: testata.stato,
+        ...(cambiaMese ? { posizione: await posizioneInFondo(tx, testata.dataEmissione) } : {}),
+        righe: { create: datiRighe(righe) },
+      },
+    });
+    return true;
+  });
+}
+
+export async function eliminaFattura(id: string): Promise<void> {
+  await guardia();
+  await db.fatturaEmissione.deleteMany({ where: { id } });
+}
+
+export async function cambiaStatoFattura(id: string, stato: StatoFattura): Promise<void> {
+  await guardia();
+  await db.fatturaEmissione.updateMany({ where: { id }, data: { stato } });
+}
+
+/**
+ * Salva l'ordine delle fatture del mese: `ids` è l'elenco completo nell'ordine
+ * voluto. Gli id di altri mesi sono ignorati; le fatture del mese assenti
+ * dall'elenco (create nel frattempo) finiscono in fondo.
+ */
+export async function riordinaFattureMese(token: string, ids: readonly string[]): Promise<void> {
+  await guardia();
+  const intervallo = intervalloMese(token);
+  if (!intervallo) return;
+  await db.$transaction(async (tx) => {
+    const delMese = await tx.fatturaEmissione.findMany({
+      where: { dataEmissione: intervallo },
+      orderBy: [{ posizione: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+      select: { id: true },
+    });
+    const presenti = new Set(delMese.map((fattura) => fattura.id));
+    const ordinati = ids.filter((id) => presenti.has(id));
+    const scelti = new Set(ordinati);
+    const ordine = [...ordinati, ...delMese.map((fattura) => fattura.id).filter((id) => !scelti.has(id))];
+    for (const [posizione, id] of ordine.entries()) {
+      await tx.fatturaEmissione.update({ where: { id }, data: { posizione } });
+    }
+  });
+}
+
+export type EsitoSplit =
+  | { ok: true; fatturaId: string; nuovaFatturaId: string }
+  | { ok: false; errore: string };
+
+/**
+ * Toglie la riga dalla sua fattura e ne fa una fattura separata, incompleta,
+ * subito sotto l'originale: copia cliente, data di emissione, anno di
+ * competenza e ordine; numero e note restano vuoti.
+ */
+export async function splitRiga(rigaId: string): Promise<EsitoSplit> {
+  await guardia();
+  return db.$transaction(async (tx): Promise<EsitoSplit> => {
+    const riga = await tx.rigaFatturaEmissione.findUnique({
+      where: { id: rigaId },
+      include: { fattura: { include: { _count: { select: { righe: true } } } } },
+    });
+    if (!riga) return { ok: false, errore: "La riga non esiste più: ricarica la pagina." };
+    const originale = riga.fattura;
+    if (originale._count.righe < 2) {
+      return { ok: false, errore: "Lo split è possibile solo in una fattura con più righe." };
+    }
+    const intervallo = intervalloMese(tokenMeseDellaData(dataIsoDaDb(originale.dataEmissione)))!;
+    await tx.fatturaEmissione.updateMany({
+      where: { dataEmissione: intervallo, posizione: { gt: originale.posizione } },
+      data: { posizione: { increment: 1 } },
+    });
+    const nuova = await tx.fatturaEmissione.create({
+      data: {
+        clienteId: originale.clienteId,
+        dataEmissione: originale.dataEmissione,
+        annoCompetenza: originale.annoCompetenza,
+        ordine: originale.ordine,
+        stato: "INCOMPLETA",
+        origine: "SPLIT",
+        posizione: originale.posizione + 1,
+      },
+      select: { id: true },
+    });
+    await tx.rigaFatturaEmissione.update({
+      where: { id: rigaId },
+      data: { fatturaId: nuova.id, posizione: 0 },
+    });
+    return { ok: true, fatturaId: originale.id, nuovaFatturaId: nuova.id };
+  });
+}
+
+/** Split della riga in quella posizione della fattura (dal modulo, dopo il salvataggio). */
+export async function splitRigaInPosizione(fatturaId: string, posizione: number): Promise<EsitoSplit> {
+  await guardia();
+  const riga = await db.rigaFatturaEmissione.findFirst({ where: { fatturaId, posizione }, select: { id: true } });
+  return riga ? splitRiga(riga.id) : { ok: false, errore: "La riga non esiste più: ricarica la pagina." };
+}
+
+/**
+ * Clona in «Emissione fatture» le schede dell'anteprima del mese: quelle dei
+ * clienti indicati, oppure tutte con `clienteIds` null. Ogni fattura è una
+ * copia ferma, incompleta, datata all'ultimo giorno del mese, con l'anno di
+ * competenza corrente e l'ordine vuoto. Non si blocca mai sui doppioni: li
+ * segnala in `clientiGiaPresenti`.
+ */
+export async function clonaDaAnteprima(
+  mese: string,
+  clienteIds: readonly string[] | null,
+  annoCorrente: number,
+): Promise<EsitoClonazione> {
+  await guardia();
+  const dataEmissione = ultimoGiornoDelMese(mese);
+  if (!dataEmissione) return { mese, fatturaIds: [], clientiGiaPresenti: [] };
+
+  const report = await reportFatturazioneClientiMese(mese);
+  const schede = report.perCliente.filter(
+    (scheda) => clienteIds === null || clienteIds.includes(scheda.clienteId),
+  );
+  if (schede.length === 0) return { mese, fatturaIds: [], clientiGiaPresenti: [] };
+
+  const intervallo = intervalloMese(mese)!;
+  return db.$transaction(async (tx) => {
+    const esistenti = await tx.fatturaEmissione.findMany({
+      where: { dataEmissione: intervallo, clienteId: { in: schede.map((scheda) => scheda.clienteId) } },
+      select: { clienteId: true },
+      distinct: ["clienteId"],
+    });
+    const giaPresenti = new Set(esistenti.map((fattura) => fattura.clienteId));
+    const fatturaIds: string[] = [];
+    for (const scheda of schede) {
+      fatturaIds.push(
+        await inserisciFattura(
+          tx,
+          {
+            clienteId: scheda.clienteId,
+            dataEmissione,
+            numero: null,
+            annoCompetenza: annoCorrente,
+            ordine: null,
+            note: null,
+            stato: "INCOMPLETA",
+          },
+          righeDaSchedaAnteprima(scheda),
+          "ANTEPRIMA",
+        ),
+      );
+    }
+    return {
+      mese,
+      fatturaIds,
+      clientiGiaPresenti: schede
+        .filter((scheda) => giaPresenti.has(scheda.clienteId))
+        .map((scheda) => scheda.clienteRagioneSociale),
+    };
+  });
+}
