@@ -19,6 +19,7 @@
  *   in poi vengono cancellate e reimportate dal foglio.
  * - Con --reset svuota prima tutte le tabelle applicative (utenti e voci di rimborso
  *   compresi): le voci di rimborso vengono ricreate subito dopo dalla configurazione.
+ *   Se in «Emissione fatture» ci sono fatture o note di credito si ferma senza toccare nulla.
  * - Le righe dei clienti in CLIENTI_ESCLUSI (predefinito: ND) vengono saltate in ogni passo
  *   e contate nel riepilogo come righeDiClientiEsclusi / offerteDiClientiEsclusi.
  */
@@ -31,6 +32,7 @@ import { importaOfferte } from "./offerte";
 import { importaCoach } from "./coach";
 import { importaRimborsi } from "./rimborsi";
 import { importaGiornate } from "./giornate";
+import { motivoBloccoReset } from "../../src/domain/emissione-fatture";
 import { normalizzaTesto } from "../../src/domain/righe-sospese/abbinamento";
 import { verificaClientPrisma, verificaMigrazioni } from "./ambiente";
 import { leggiArgomenti } from "./argomenti";
@@ -64,6 +66,10 @@ async function main(): Promise<void> {
   try {
     verificaClientPrisma(prisma);
     await verificaMigrazioni(prisma);
+
+    // Prima dell'inferenza, che è lenta: con fatture salvate il reset non può partire.
+    const bloccoReset = opzioni.reset ? motivoBloccoReset(await prisma.fatturaEmissione.count()) : null;
+    if (bloccoReset) throw new Error(bloccoReset);
 
     // L'inferenza con Claude è lenta e non scrive: fuori dalla transazione, solo per i clienti nuovi.
     let clientiPreparati: ClientiPreparati | undefined;

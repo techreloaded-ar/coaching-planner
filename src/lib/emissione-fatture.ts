@@ -1,5 +1,6 @@
 import "server-only";
 
+import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
 import { richiediPermessoApi } from "@/lib/dal";
 import { reportFatturazioneClientiMese } from "@/lib/report";
@@ -203,6 +204,7 @@ export async function clientiSelezionabili(): Promise<ClienteSelezionabile[]> {
 
 /** Id delle offerte del cliente, per validare le righe. */
 export async function offerteDelCliente(clienteId: string): Promise<Set<string>> {
+  await guardia();
   const offerte = await db.offerta.findMany({ where: { clienteId }, select: { id: true } });
   return new Set(offerte.map((offerta) => offerta.id));
 }
@@ -233,32 +235,6 @@ function datiRighe(righe: readonly RigaFatturaDati[]) {
   }));
 }
 
-async function inserisciFattura(
-  tx: Transazione,
-  testata: TestataFatturaDati,
-  righe: readonly RigaFatturaDati[],
-  origine: OrigineFattura,
-  tipo: TipoDocumento = "FATTURA",
-): Promise<string> {
-  const fattura = await tx.fatturaEmissione.create({
-    data: {
-      clienteId: testata.clienteId,
-      dataEmissione: dataPerDb(testata.dataEmissione),
-      numero: testata.numero,
-      annoCompetenza: testata.annoCompetenza,
-      ordine: testata.ordine,
-      note: testata.note,
-      stato: testata.stato,
-      tipo,
-      origine,
-      posizione: await posizioneInFondo(tx, testata.dataEmissione),
-      righe: { create: datiRighe(righe) },
-    },
-    select: { id: true },
-  });
-  return fattura.id;
-}
-
 /** Nuova fattura o nota di credito creata a mano, in fondo al suo mese. */
 export async function creaFattura(
   testata: TestataFatturaDati,
@@ -266,7 +242,25 @@ export async function creaFattura(
   tipo: TipoDocumento = "FATTURA",
 ): Promise<string> {
   await guardia();
-  return db.$transaction((tx) => inserisciFattura(tx, testata, righe, "MANUALE", tipo));
+  return db.$transaction(async (tx) => {
+    const fattura = await tx.fatturaEmissione.create({
+      data: {
+        clienteId: testata.clienteId,
+        dataEmissione: dataPerDb(testata.dataEmissione),
+        numero: testata.numero,
+        annoCompetenza: testata.annoCompetenza,
+        ordine: testata.ordine,
+        note: testata.note,
+        stato: testata.stato,
+        tipo,
+        origine: "MANUALE",
+        posizione: await posizioneInFondo(tx, testata.dataEmissione),
+        righe: { create: datiRighe(righe) },
+      },
+      select: { id: true },
+    });
+    return fattura.id;
+  });
 }
 
 /**
@@ -281,6 +275,9 @@ export async function aggiornaFattura(
 ): Promise<boolean> {
   await guardia();
   return db.$transaction(async (tx) => {
+    // Blocca la fattura prima di leggerla: un salvataggio sovrapposto aspetta
+    // qui e poi sostituisce le righe già salvate, invece di aggiungerci le sue.
+    await tx.$queryRaw`SELECT "id" FROM "FatturaEmissione" WHERE "id" = ${id} FOR UPDATE`;
     const attuale = await tx.fatturaEmissione.findUnique({ where: { id }, select: { dataEmissione: true } });
     if (!attuale) return false;
     const cambiaMese = tokenMeseDellaData(dataIsoDaDb(attuale.dataEmissione)) !== tokenMeseDellaData(testata.dataEmissione);
@@ -332,9 +329,13 @@ export async function riordinaFattureMese(token: string, ids: readonly string[])
     const ordinati = ids.filter((id) => presenti.has(id));
     const scelti = new Set(ordinati);
     const ordine = [...ordinati, ...delMese.map((fattura) => fattura.id).filter((id) => !scelti.has(id))];
-    for (const [posizione, id] of ordine.entries()) {
-      await tx.fatturaEmissione.update({ where: { id }, data: { posizione } });
-    }
+    // Una sola query per tutto il mese: la durata non cresce con le fatture.
+    await tx.$executeRaw`
+      UPDATE "FatturaEmissione" AS fattura
+      SET "posizione" = nuova.posizione, "updatedAt" = ${new Date()}
+      FROM unnest(${ordine}::text[], ${ordine.map((_, posizione) => posizione)}::int[]) AS nuova(id, posizione)
+      WHERE fattura."id" = nuova.id
+    `;
   });
 }
 
@@ -466,9 +467,13 @@ export async function renumeraMese(token: string, partenza: number): Promise<num
       orderBy: [{ posizione: "asc" }, { createdAt: "asc" }, { id: "asc" }],
       select: { id: true },
     });
-    for (const [id, numero] of numeriProgressivi(delMese.map((fattura) => fattura.id), partenza)) {
-      await tx.fatturaEmissione.update({ where: { id }, data: { numero } });
-    }
+    const numeri = numeriProgressivi(delMese.map((fattura) => fattura.id), partenza);
+    await tx.$executeRaw`
+      UPDATE "FatturaEmissione" AS fattura
+      SET "numero" = nuova.numero, "updatedAt" = ${new Date()}
+      FROM unnest(${[...numeri.keys()]}::text[], ${[...numeri.values()]}::text[]) AS nuova(id, numero)
+      WHERE fattura."id" = nuova.id
+    `;
     return delMese.length;
   });
 }
@@ -528,7 +533,7 @@ export async function splitRigaInPosizione(fatturaId: string, posizione: number)
 export async function clonaDaAnteprima(
   mese: string,
   clienteIds: readonly string[] | null,
-  annoCorrente: number,
+  annoCompetenza: number,
 ): Promise<EsitoClonazione> {
   await guardia();
   const dataEmissione = ultimoGiornoDelMese(mese);
@@ -548,28 +553,28 @@ export async function clonaDaAnteprima(
       distinct: ["clienteId"],
     });
     const giaPresenti = new Set(esistenti.map((fattura) => fattura.clienteId));
-    const fatturaIds: string[] = [];
-    for (const scheda of schede) {
-      fatturaIds.push(
-        await inserisciFattura(
-          tx,
-          {
-            clienteId: scheda.clienteId,
-            dataEmissione,
-            numero: null,
-            annoCompetenza: annoCorrente,
-            ordine: null,
-            note: null,
-            stato: "INCOMPLETA",
-          },
-          righeDaSchedaAnteprima(scheda),
-          "ANTEPRIMA",
-        ),
-      );
-    }
+    const primaPosizione = await posizioneInFondo(tx, dataEmissione);
+    // Id assegnati qui: fatture e righe si inseriscono con due sole query.
+    const nuove = schede.map((scheda) => ({ id: randomUUID(), scheda }));
+    await tx.fatturaEmissione.createMany({
+      data: nuove.map(({ id, scheda }, indice) => ({
+        id,
+        clienteId: scheda.clienteId,
+        dataEmissione: dataPerDb(dataEmissione),
+        annoCompetenza,
+        stato: "INCOMPLETA" as const,
+        origine: "ANTEPRIMA" as const,
+        posizione: primaPosizione + indice,
+      })),
+    });
+    await tx.rigaFatturaEmissione.createMany({
+      data: nuove.flatMap(({ id, scheda }) =>
+        datiRighe(righeDaSchedaAnteprima(scheda)).map((riga) => ({ ...riga, fatturaId: id })),
+      ),
+    });
     return {
       mese,
-      fatturaIds,
+      fatturaIds: nuove.map(({ id }) => id),
       clientiGiaPresenti: schede
         .filter((scheda) => giaPresenti.has(scheda.clienteId))
         .map((scheda) => scheda.clienteRagioneSociale),

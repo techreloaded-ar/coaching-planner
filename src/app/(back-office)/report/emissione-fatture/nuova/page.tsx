@@ -1,6 +1,7 @@
 import { richiediPermesso } from "@/lib/dal";
 import { clientiSelezionabili } from "@/lib/emissione-fatture";
 import { parseTokenMese, tokenMeseCorrente } from "@/domain/calendario";
+import { annoCorrente } from "@/domain/anagrafiche/codice-progressivo-offerta";
 import { ultimoGiornoDelMese } from "@/domain/emissione-fatture";
 import ModuloFattura from "../modulo-fattura";
 
@@ -20,7 +21,7 @@ export default async function NuovaFatturaPage({
       clienti={clienti}
       tipoNuovo={tipo === "nota-di-credito" ? "NOTA_DI_CREDITO" : "FATTURA"}
       dataProposta={ultimoGiornoDelMese(mese)!}
-      annoProposto={new Date().getFullYear()}
+      annoProposto={annoCorrente()}
     />
   );
 }

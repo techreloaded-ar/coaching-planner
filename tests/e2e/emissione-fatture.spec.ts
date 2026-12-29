@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 
+import { annoCorrente as annoCorrenteItaliano } from "../../src/domain/anagrafiche/codice-progressivo-offerta";
 import { accediComeAdmin, accediComeCollaboratore } from "./support/auth";
 import { meseRiservato, mesiIndietroPerTentativo } from "./support/date";
 import { test, expect } from "./support/fixtures";
@@ -267,7 +268,7 @@ test.describe("Emissione fatture", () => {
     const cliente = await factory.createCliente();
     const offerta = await factory.createOfferta({ cliente });
     const offertaChiusa = await factory.createOfferta({ cliente, attiva: false });
-    const annoCorrente = new Date().getFullYear();
+    const annoCorrente = annoCorrenteItaliano();
 
     await accediComeAdmin(page);
     await apriEmissioneFatture(page, mese);

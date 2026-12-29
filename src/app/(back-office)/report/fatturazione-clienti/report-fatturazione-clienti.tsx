@@ -12,6 +12,7 @@ import {
   parseTokenMese,
   tokenMeseCorrente,
 } from "@/domain/calendario";
+import { ultimoGiornoDelMese } from "@/domain/emissione-fatture";
 import { SelettoreMese, useIdratata } from "@/components";
 import {
   formattaEuro,
@@ -85,12 +86,6 @@ interface MessaggioClonazione {
 function dataItaliana(data: string): string {
   const [anno, mese, giorno] = data.split("-");
   return `${giorno}/${mese}/${anno}`;
-}
-
-function ultimoGiorno(token: string): string {
-  const parsed = parseTokenMese(token)!;
-  const giorno = new Date(Date.UTC(parsed.anno, parsed.mese, 0)).getUTCDate();
-  return `${token}-${String(giorno).padStart(2, "0")}`;
 }
 
 // ── Componente ──────────────────────────────────────────────────
@@ -252,7 +247,7 @@ export default function ReportFatturazioneClienti({
           setErroreClonazione("Nessuna scheda da clonare per questo mese.");
           return;
         }
-        const data = dataItaliana(ultimoGiorno(mese));
+        const data = dataItaliana(ultimoGiornoDelMese(mese)!);
         const conferma =
           n === 1
             ? `Fattura clonata in «Emissione fatture» come incompleta, datata ${data}.`

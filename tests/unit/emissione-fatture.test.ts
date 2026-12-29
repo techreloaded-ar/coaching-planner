@@ -5,6 +5,7 @@ import {
   leggiImporto,
   leggiNumeroPartenza,
   leggiQuantita,
+  motivoBloccoReset,
   numeriProgressivi,
   tokenMeseCorrenteDaData,
   totaliMese,
@@ -57,6 +58,15 @@ describe("numeri e importi", () => {
     expect(leggiImporto("abc")).toBeNaN();
   });
 
+  it("rifiuta i valori che non entrano nelle colonne del database", () => {
+    expect(leggiImporto("9999999999,99")).toBe(9999999999.99);
+    expect(leggiImporto("10000000000")).toBeNaN();
+    expect(leggiImporto("-10000000000")).toBeNaN();
+    expect(leggiImporto("9".repeat(400))).toBeNaN();
+    expect(leggiQuantita("999999999,99999")).toBe(999999999.99999);
+    expect(leggiQuantita("1000000000")).toBeNaN();
+  });
+
   it("calcola quantità × prezzo al centesimo senza errori di virgola mobile", () => {
     expect(importoRigaQuantita(12.5, 800)).toBe(10000);
     expect(importoRigaQuantita(0.1, 0.7)).toBe(0.07);
@@ -106,6 +116,37 @@ describe("validaFattura", () => {
     if (esito.ok) return;
     expect(Object.keys(esito.errori).sort()).toEqual(["annoCompetenza", "clienteId", "righe", "stato"]);
     expect(Object.keys(esito.errori.righe!)).toEqual(["0", "1"]);
+  });
+});
+
+describe("importi troppo grandi", () => {
+  it("segnala la riga invece di far fallire il salvataggio, anche quando è troppo grande solo il prodotto", () => {
+    const esito = validaFattura(
+      testataValida,
+      [
+        riga({ tipo: "SOLO_IMPORTO", importo: "10000000000" }),
+        riga({ quantita: "1", prezzoUnitario: "10000000000" }),
+        riga({ quantita: "1000000000", prezzoUnitario: "1" }),
+        riga({ quantita: "100000", prezzoUnitario: "100000" }),
+        riga({ quantita: "-100000", prezzoUnitario: "100000" }),
+        riga({ quantita: "1", prezzoUnitario: "9999999999,99" }),
+      ],
+      new Set(),
+    );
+
+    expect(esito.ok).toBe(false);
+    if (esito.ok) return;
+    expect(Object.keys(esito.errori.righe!)).toEqual(["0", "1", "2", "3", "4"]);
+    expect(esito.errori.righe![0]).toContain("meno di 10 miliardi");
+    expect(esito.errori.righe![3]).toContain("troppo grande");
+  });
+});
+
+describe("reset dell'importazione", () => {
+  it("si blocca solo se ci sono fatture o note di credito, dicendo quante sono", () => {
+    expect(motivoBloccoReset(0)).toBeNull();
+    expect(motivoBloccoReset(1)).toContain("è presente 1 documento");
+    expect(motivoBloccoReset(12)).toContain("sono presenti 12 documenti");
   });
 });
 

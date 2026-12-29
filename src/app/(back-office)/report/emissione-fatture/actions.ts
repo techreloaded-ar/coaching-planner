@@ -29,6 +29,7 @@ import {
   type TestataFatturaModulo,
 } from "@/domain/emissione-fatture";
 import { parseTokenMese } from "@/domain/calendario";
+import { annoCorrente } from "@/domain/anagrafiche/codice-progressivo-offerta";
 
 const PERCORSO = "/report/emissione-fatture";
 
@@ -188,7 +189,7 @@ export async function splitRigaAzione(rigaId: string): Promise<EsitoSplit> {
 
 /** `clienteId` null: «Porta in emissione tutte le fatture» del mese dell'anteprima. */
 export async function clonaFattureAzione(mese: string, clienteId: string | null): Promise<EsitoClonazione> {
-  const esito = await clonaDaAnteprima(mese, clienteId === null ? null : [clienteId], new Date().getFullYear());
+  const esito = await clonaDaAnteprima(mese, clienteId === null ? null : [clienteId], annoCorrente());
   revalidatePath(PERCORSO);
   return esito;
 }

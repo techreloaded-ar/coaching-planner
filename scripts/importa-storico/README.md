@@ -68,6 +68,10 @@ sospese, abilitazioni e voci di rimborso trasferta. Le voci di rimborso vengono 
 subito dopo dalla configurazione, quindi con `--reset` il passo `rimborsi` le riporta tutte
 come `inserite`; eventuali voci aggiunte a mano dal back office spariscono.
 
+Se in «Emissione fatture» ci sono fatture o note di credito, `--reset` si ferma prima di
+cancellare qualsiasi dato: non sono nel foglio e non si potrebbero ricreare. Vanno prima
+eliminate da quella pagina.
+
 ## Accesso al Google Sheets
 
 Lo script legge il foglio con un **service account** del progetto Google Cloud di Agile

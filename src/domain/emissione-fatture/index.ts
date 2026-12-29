@@ -89,27 +89,31 @@ export function dataPerDb(data: string): Date {
 
 const DECIMALI_QUANTITA = 5;
 const DECIMALI_IMPORTO = 2;
+/** Primi valori che non entrano nelle colonne del database: Decimal(14,5) e Decimal(12,2). */
+const LIMITE_QUANTITA = 1_000_000_000;
+const LIMITE_IMPORTO = 10_000_000_000;
 
 /**
  * Legge un numero scritto dall'amministratore: virgola o punto decimale,
- * senza separatore delle migliaia. Stringa vuota → null; testo non numerico
- * o con troppi decimali → NaN.
+ * senza separatore delle migliaia. Stringa vuota → null; testo non numerico,
+ * con troppi decimali o che raggiunge il limite (anche in negativo) → NaN.
  */
-export function leggiNumero(testo: string, decimaliMassimi: number): number | null {
+export function leggiNumero(testo: string, decimaliMassimi: number, limite: number): number | null {
   const pulito = testo.trim().replace(/\s/g, "");
   if (pulito === "") return null;
   const normalizzato = pulito.replace(",", ".");
   const match = /^-?\d+(?:\.(\d+))?$/.exec(normalizzato);
   if (!match || (match[1]?.length ?? 0) > decimaliMassimi) return Number.NaN;
-  return Number(normalizzato);
+  const numero = Number(normalizzato);
+  return Math.abs(numero) < limite ? numero : Number.NaN;
 }
 
 export function leggiQuantita(testo: string): number | null {
-  return leggiNumero(testo, DECIMALI_QUANTITA);
+  return leggiNumero(testo, DECIMALI_QUANTITA, LIMITE_QUANTITA);
 }
 
 export function leggiImporto(testo: string): number | null {
-  return leggiNumero(testo, DECIMALI_IMPORTO);
+  return leggiNumero(testo, DECIMALI_IMPORTO, LIMITE_IMPORTO);
 }
 
 /** Intero scalato di 10^decimali, arrotondato: nessun errore di virgola mobile nei prodotti. */
@@ -233,7 +237,7 @@ export function validaFattura(
     if (riga.tipo === "SOLO_IMPORTO") {
       const importo = leggiImporto(riga.importo);
       if (importo === null || Number.isNaN(importo)) {
-        erroriRighe[indice] = "Indica l'importo (al massimo due decimali)";
+        erroriRighe[indice] = "Indica l'importo (al massimo due decimali, meno di 10 miliardi)";
         return;
       }
       righeDati.push({ tipo: "SOLO_IMPORTO", offertaId, descrizione, quantita: null, prezzoUnitario: null, importo });
@@ -242,21 +246,19 @@ export function validaFattura(
     const quantita = leggiQuantita(riga.quantita);
     const prezzo = leggiImporto(riga.prezzoUnitario);
     if (Number.isNaN(quantita)) {
-      erroriRighe[indice] = "Quantità non valida (al massimo cinque decimali)";
+      erroriRighe[indice] = "Quantità non valida (al massimo cinque decimali, meno di un miliardo)";
       return;
     }
     if (Number.isNaN(prezzo)) {
-      erroriRighe[indice] = "Prezzo unitario non valido (al massimo due decimali)";
+      erroriRighe[indice] = "Prezzo unitario non valido (al massimo due decimali, meno di 10 miliardi)";
       return;
     }
-    righeDati.push({
-      tipo: "QUANTITA",
-      offertaId,
-      descrizione,
-      quantita,
-      prezzoUnitario: prezzo,
-      importo: quantita !== null && prezzo !== null ? importoRigaQuantita(quantita, prezzo) : 0,
-    });
+    const importo = quantita !== null && prezzo !== null ? importoRigaQuantita(quantita, prezzo) : 0;
+    if (Math.abs(importo) >= LIMITE_IMPORTO) {
+      erroriRighe[indice] = "Quantità × prezzo troppo grande: l'importo deve restare sotto i 10 miliardi";
+      return;
+    }
+    righeDati.push({ tipo: "QUANTITA", offertaId, descrizione, quantita, prezzoUnitario: prezzo, importo });
   });
 
   if (Object.keys(erroriRighe).length > 0) errori.righe = erroriRighe;
@@ -344,6 +346,22 @@ export function leggiNumeroPartenza(testo: string): number | null {
 /** Numeri progressivi per i documenti nell'ordine dato, a partire da `partenza`. */
 export function numeriProgressivi(ids: readonly string[], partenza: number): Map<string, string> {
   return new Map(ids.map((id, indice) => [id, String(partenza + indice)]));
+}
+
+// ── Reset dell'importazione ─────────────────────────────────────
+
+/**
+ * Motivo per cui il reset completo dell'importazione non può partire, o null se
+ * non ci sono documenti. Fatture e note di credito non sono nel foglio: il
+ * reset, che cancella i clienti, le perderebbe senza poterle ricreare.
+ */
+export function motivoBloccoReset(documentiEmissione: number): string | null {
+  if (documentiEmissione === 0) return null;
+  const presenti =
+    documentiEmissione === 1
+      ? "è presente 1 documento (fattura o nota di credito)"
+      : `sono presenti ${documentiEmissione} documenti (fatture o note di credito)`;
+  return `Reset annullato: in «Emissione fatture» ${presenti} che l'importazione non può ricreare. Eliminali da lì prima di ripetere il reset; nessun dato è stato modificato.`;
 }
 
 // ── Ordine nel mese ─────────────────────────────────────────────
